@@ -116,8 +116,9 @@ def warn(rows, limit=6, targets=None):
     seats = {r["obstacle"]: r for r in reversed(rows) if r.get("seat") and r["part"] == "torso"}
     rows = [*seats.values(), *(r for r in rows if not (r.get("seat") and r["obstacle"] in seats))]
     return [f"{r['part']} is {r['depthMetres']:.2f} m inside '{r['obstacle']}' (frames {r['startFrame']} to {r['endFrame']-1}), and no pose says that it "
-            f"carries the body. If the person sits or lies on it, write \"support\": [\"pelvis@{r['obstacle']}\"] in those poses and keep the height: "
-            "a seat may give way. Do not raise the body or bend the back for it." if r["obstacle"] in seats and r.get("seat") else
+            f"carries the body. If the person sits or lies on it, write \"support\": [\"pelvis@{r['obstacle']}\"] in those poses"
+            + (". Set soft only for a surface that compresses." if rules.rule() >= 64 else
+               " and keep the height: a seat may give way. Do not raise the body or bend the back for it.") if r["obstacle"] in seats and r.get("seat") else
             f"{r['part']} goes right through '{r['obstacle']}' at frame {r['peakFrame']} (frames {r['startFrame']} to {r['endFrame']-1}): it is {r['depthMetres']:.2f} m past the "
             f"side where it went in. The way back is {_go(r['moveMetres'])}. {_rest(targets.get((r['part'], r['obstacle'], r['peakFrame']), 'Move its target to this side'))}" if r.get("through") else
             f"{r['part']} is {r['depthMetres']:.2f} m inside '{r['obstacle']}' at frame {r['peakFrame']} "
@@ -680,7 +681,7 @@ def _floor(tracks, sk, ground, *, fixed=False):
 def grounded(tracks, sk, *, ground=0., scale=1., before=None, limit=3, offset=0, fixed=False, on_floor=None):
     """Parts below the floor and a trunk that slides over it instead of rolling, worst first, and the frames to look at.
 
-    Only a knee persistently under a confirmed floor can fail a take. before are the tracks of a base clip, which answers for what it does itself.
+    On older rules only a knee persistently under a confirmed floor can fail a take. A base clip answers for its own slides.
     With fixed=True measure only penetration of the supplied plane, without the 30 fps climb and slide checks.
     """
     import numpy as np
@@ -693,6 +694,12 @@ def grounded(tracks, sk, *, ground=0., scale=1., before=None, limit=3, offset=0,
             depth[:n] = np.where(depth[:n] > old[key][:n]+.01, depth[:n], -1.)
         n = min(len(slid), len(way))
         slid[:n] = np.where(slid[:n] > way[:n]+.002, slid[:n], 0.)
+    if rules.rule() >= 64:
+        import motion_skin
+        if motion_skin.can(sk, tracks):
+            import motion_ground
+            found = motion_ground.below(tracks, ground, scale, offset)
+            under = {}
     knee = rules.at("floor.knee") if on_floor is not None and not fixed else None
     for (side, part), depth in under.items():
         for first, last in _runs(depth > _UNDER[part]):

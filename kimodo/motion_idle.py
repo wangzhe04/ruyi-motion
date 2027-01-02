@@ -292,8 +292,19 @@ def hanging(args, frames):
         notes.append(f"{side} hand at {'frame' if len(changed) == 1 else 'frames'} {', '.join(map(str, changed))} followed the shoulder")
     if not notes:
         return args
-    return dict(args, poses=rows, _idlePaths=paths, _idlePoses=args["poses"], _idleFrom=left,
-                idleReport=f"Idle {' and '.join(notes)}. Use contacts to keep the point fixed.")
+    trial = dict(args, poses=rows, _idlePaths=paths, _idlePoses=args["poses"], _idleFrom=left,
+                 idleReport=f"Idle {' and '.join(notes)}. Use contacts to keep the point fixed.")
+    if args.get("obstacles") and not any("source" in p.get("pose", {}) for p in rows):
+        # The arm bends and the fingers extend past the palm. Test the blended
+        # approach and release on the solved skin, including moving obstacles.
+        import motion_keys
+        r, p = solver.solve(trial, None, frames, {})[:2]
+        world, xyz = solver.forward(r, p, body.sk, body.rest)
+        tracks = dict(global_rot_mats=world, posed_joints=xyz, root_positions=p, local_rot_mats=r)
+        parts = {side+"-"+part for side in paths for part in ("arm", "hand")}
+        if any(row["part"] in parts for row in motion_keys.overlaps(trial, tracks, body.sk, limit=None)):
+            return args
+    return trial
 
 
 def judge(keys, args, tracks):

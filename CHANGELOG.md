@@ -1,5 +1,6 @@
 # 如意动作引擎 2.5.0 预览 1
 
+- 坐地、躺地和硬座用皮肤贴面，穿地过深不通过。闲手避开障碍，物件自行移动会提示，低分通过时点出最低分项。
 - 动作做完先说查了什么、没查什么：身子没毛病，是不是要的那件事请对着请求看。下面几行是量出来的：去了哪、躯干弯了多少（没写的注明是引擎定的）、坐多高陷多深、首尾差几厘米、手碰了什么、东西停在哪。任务 ID 写前六位就行。
 - `motion_keyframe.versions` 一次做 2 到 8 版，分别求解、检查，按需循环，合看一张图，另可导出多片段 GLB。
 - 循环先报首尾差和脚的横漂，成片提醒软物下陷和空手抬肘。场景一并列出问题，能确定的输入修正和看片选帧都会说明。
@@ -41,6 +42,7 @@
 
 # Ruyi Motion Engine 2.5.0 Preview 1
 
+- Seated and lying poses settle on the skin. Deep floor penetration fails, idle hands avoid obstacles, and the answer flags unattended objects and the weakest category on low-scoring passes.
 - A finished take says what was checked and what was not: the body is sound, and whether it is the movement you asked for is yours to compare. Measured lines follow: where the person went, how far the back is bent (and that the engine chose it where you wrote nothing), the height and depth of a seat, the gap between the first and the last pose, what the hands touched and where things ended. The first six digits of a job ID are enough.
 - `motion_keyframe.versions` makes 2–8 individually solved and checked takes with optional loops, one comparison sheet and optional multi-clip GLB export.
 - Loop verdicts report end gaps and sideways foot drift. Finished takes flag sinking into soft objects and raised idle elbows. Scene faults appear together, and tools explain input and review frame adjustments.

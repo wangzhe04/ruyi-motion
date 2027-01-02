@@ -1,0 +1,179 @@
+"""Check the delivered surface, independently of the solver's contact points."""
+import unittest
+
+import numpy as np
+
+import motion_keys
+import motion_keys_solve as solver
+import motion_rules
+import motion_skin
+import test_motion_idle
+import test_motion_keys
+
+
+def sit(height=.14, place="ground", feet=.87):
+    return dict(pelvis=dict(position=[0, height, 0]), support=["pelvis@"+place, "left-foot@ground", "right-foot@ground"],
+                leftHand=dict(position=[.32, .36, .24]), rightHand=dict(position=[-.32, .36, .24]),
+                leftFoot=dict(position=[.15, 0, feet]), rightFoot=dict(position=[-.15, 0, feet]))
+
+
+def hold(pose, **kw):
+    return dict(poses=[dict(pose, frame=f) for f in (0, 15)], layers=dict(alive=0), **kw)
+
+
+def low(tracks, part):
+    return motion_skin.all_of(part, tracks["global_rot_mats"], tracks["posed_joints"])[..., 1].min(axis=1)
+
+
+class GroundTests(test_motion_keys.KeyTests):
+    def test_floor(self):
+        args = hold(sit())
+        with motion_rules.by(63):
+            old, _, before = self.author(**args)
+        self.assertLess(low(before, "left-leg").min(), -.04)
+        self.assertTrue(old["keys"]["passed"])
+        result, data, now = self.author(**args)
+        self.assertLess(abs(low(now, "left-leg")).max(), .01)
+        self.assertIn("0.140 m", str(result["measured"]))
+        self.assertTrue(motion_keys.verify(data, args, result)["passed"])
+        for side in ("left", "right"):
+            foot = solver.SIDES[side]["leg"][-1]
+            np.testing.assert_allclose(now["posed_joints"][:, foot], before["posed_joints"][:, foot], atol=.001)
+
+    def test_not_there(self):
+        result, _, tracks = self.author(**hold(sit(.36, feet=.49)))
+        self.assertAlmostEqual(tracks["root_positions"][0, 1], .36, places=4)
+        self.assertNotIn("sits on ground", str(result["keys"]["body"]))
+        self.assertIn("does not touch", str(result["measured"]))
+
+    def test_plane_is_fixed_even_without_support(self):
+        for height, passed in ((.14, False), (.155, True)):
+            result, _, tracks = self.author(**hold(dict(sit(height), support=[])))
+            self.assertEqual(result["keys"]["passed"], passed)
+            self.assertRegex(str(result["keys"]["warnings"]), r"below the floor at frame \d+ .frames 0 to 15.*Write")
+
+    def test_seat(self):
+        for soft in (0., .08):
+            seat = dict(name="bench", kind="seat", boxMin=[-.5, .25, -.3], boxMax=[.5, .4, .25])
+            if soft:
+                seat["soft"] = soft
+            pose = sit(.54, "bench", .42)
+            for side in ("left", "right"):
+                pose[side+"Hand"]["position"][1] = .7
+            result, _, tracks = self.author(**hold(pose, obstacles=[seat]))
+            self.assertEqual(result["keys"]["clearance"], [])
+            if soft:
+                self.assertAlmostEqual(tracks["root_positions"][0, 1], .54, places=4)
+            else:
+                import motion_seat_support
+                seat_skin = motion_seat_support.patch().points_at(tracks["global_rot_mats"], tracks["posed_joints"])
+                self.assertLess(abs(seat_skin[..., 1].min(axis=1)-.4).max(), .01)
+
+    def test_motion_without_a_hand(self):
+        obj = dict(name="crate", origin=[1., .6, .5], keys=[dict(frame=0, position=[1., .6, .5]), dict(frame=15, position=[1.05, .6, .5])])
+        result, _, _ = self.author(**hold({}, objects=[obj]))
+        self.assertTrue(result["keys"]["passed"])
+        self.assertRegex(str(result["measured"]), r"crate.*frame \d+.*nearest hand.*m away")
+        obj["keys"] = [dict(frame=0, degrees=0), dict(frame=15, degrees=30)]
+        result, _, _ = self.author(**hold({}, objects=[obj]))
+        self.assertIn("nearest hand", str(result["measured"]))
+
+    def test_hand_stays_down_through_a_sit_and_rise(self):
+        pose = sit(.11, feet=.44)
+        pose["support"].append("left-hand@ground")
+        pose["leftHand"] = dict(position=[.39, .02, .05], palm=[0, -1, 0], fingers="open")
+        stand = dict(pelvis=dict(position=[0, 1.008, .44]), leftHand=dict(relax=True), rightHand=dict(relax=True),
+                     leftFoot=pose["leftFoot"], rightFoot=pose["rightFoot"], support=pose["support"][1:3])
+        poses = [dict(p, frame=f) for f, p in ((0, stand), (50, pose), (80, pose), (130, stand))]
+        result, _, tracks = self.author(poses=poses, layers=dict(alive=0))
+        self.assertTrue(result["keys"]["passed"], result["keys"]["warnings"])
+        palm = solver.points(tracks, test_motion_keys.SK, "left-hand")
+        self.assertLess(np.ptp(palm[50:81], axis=0).max(), .001)
+        self.assertLess(abs(low(tracks, "left-hand")[50:81]).max(), .01)
+        self.assertGreater(low(tracks, "left-hand").min(), -.02)
+        self.assertLess(abs(np.diff(tracks["root_positions"][:, 1], n=2)).max(), .01)
+
+    def test_knees_and_elbows_are_supports_without_hand_or_foot_pins(self):
+        pose = sit(.24, feet=-.20)
+        pose["support"] = ["left-knee@ground", "right-knee@ground"]
+        for side in ("left", "right"):
+            pose[side+"Foot"]["pitchDegrees"] = 55
+        result, _, tracks = self.author(**hold(pose))
+        self.assertTrue(result["keys"]["passed"])
+        for side in ("left", "right"):
+            self.assertLess(abs(low(tracks, side+"-leg")).max(), .01)
+        pose = sit(.18, feet=-.81)
+        pose["pelvis"]["pitchDegrees"] = 90
+        pose["support"] = [side+"-"+part+"@ground" for side in ("left", "right") for part in ("hand", "elbow")]
+        for side in ("left", "right"):
+            pose[side+"Foot"]["pitchDegrees"] = 70
+            pose[side+"Hand"] = dict(position=[.3 if side == "left" else -.3, 0, .68], palm=[0, -1, 0], fingers="open")
+        _, _, tracks = self.author(**hold(pose))
+        for side in ("left", "right"):
+            for part in ("hand", "arm"):
+                self.assertLess(abs(low(tracks, side+"-"+part)).max(), .01)
+
+    def test_idle_hand_checks_the_way_between_keys(self):
+        from motion_solids import Solid
+        edge = dict(name="edge", boxMin=[.16, .66, .185], boxMax=[.48, .84, .295])
+        args = dict(test_motion_idle.bend(), obstacles=[edge])
+        _, _, tracks = self.author(**args)
+        skin = motion_skin.all_of("left-hand", tracks["global_rot_mats"], tracks["posed_joints"])
+        self.assertGreaterEqual(Solid(edge).distance(skin).min(), 0.)
+
+    def test_lying_on_back_side_and_belly(self):
+        for pitch, roll in ((-90, 0), (0, 90), (90, 0)):
+            row = sit(.08, feet=.79 if pitch < 0 else -.79)
+            row.pop("leftHand")
+            row.pop("rightHand")
+            row["pelvis"].update(pitchDegrees=pitch, rollDegrees=roll)
+            if roll:
+                row.update(leftFoot=dict(position=[-.76, 0, .17]), rightFoot=dict(position=[-.76, .24, .17]),
+                           support=["pelvis@ground"])
+            result, _, tracks = self.author(**hold(row))
+            self.assertTrue(result["keys"]["passed"], result["keys"]["warnings"])
+            self.assertIn("lies on ground", result["keys"]["body"][0]["body"])
+            bottom = np.minimum.reduce([low(tracks, p) for p in ("torso", "left-arm", "right-arm", "left-leg", "right-leg")])
+            self.assertLess(abs(bottom).max(), .01)
+
+    def test_whole_skin_and_duration(self):
+        import motion_readback
+        from test_motion_readback import body
+        tracks = body(10)
+        xyz = tracks["posed_joints"]
+        # Translate a standing skeleton a little below its measured sole.
+        y = min(low(tracks, side+"-foot").min() for side in ("left", "right"))
+        xyz[:3, :, 1] -= y+.03
+        self.assertEqual(motion_readback.grounded(tracks, test_motion_keys.SK)[0], [])
+        xyz[3, :, 1] -= y+.03
+        words = motion_readback.grounded(tracks, test_motion_keys.SK)[0]
+        self.assertIn("frames 0 to 3", words[0])
+        self.assertFalse(words[0].endswith(motion_readback.FAILS))
+        self.assertTrue(motion_readback.grounded(tracks, test_motion_keys.SK, scale=1.5)[0][0].endswith(motion_readback.FAILS))
+        self.assertEqual(motion_readback.grounded(tracks, test_motion_keys.SK, scale=.6)[0], [])
+        xyz[8, :, 1] -= y+.045
+        words = motion_readback.grounded(tracks, test_motion_keys.SK, before=tracks)[0]
+        self.assertIn("frames 8 to 8", words[0])
+        self.assertTrue(words[0].endswith(motion_readback.FAILS))
+
+    def test_pass_with_a_low_score(self):
+        from types import SimpleNamespace
+        import motion_summary
+        interaction = dict(scoreV2=48, scoresV2=dict(joints=17, flow=61, grip=None))
+        status = dict(state="done", id="123456", result=dict(keys=dict(rules=64, passed=True, interaction=interaction)))
+        verdict = motion_summary.answer(status, SimpleNamespace(ids=[]))["verdict"]
+        self.assertEqual(verdict, "Geometry passed (FINAL 123456). Interaction scored 48/100. The lowest mark was joints at 17/100.")
+
+    def test_high_and_low_with_a_raised_floor_and_scale(self):
+        for h in (.14, .24):
+            args = hold(sit(h), characterScale=1.2, groundMetres=.35)
+            for row in args["poses"]:
+                for key in ("pelvis", *motion_keys.LIMBS):
+                    x, y, z = row[key]["position"]
+                    row[key] = dict(row[key], position=[1.2*x, .35+1.2*y, 1.2*z])
+            _, _, tracks = self.author(**args)
+            self.assertLess(abs(low(tracks, "left-leg")*1.2-.35).max(), .01)
+
+
+if __name__ == "__main__":
+    unittest.main()

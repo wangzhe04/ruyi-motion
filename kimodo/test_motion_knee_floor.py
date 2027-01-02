@@ -44,9 +44,11 @@ class KneeFloor(KeyTests):
                     self.assertAlmostEqual(y, .052 if ok else -.046, delta=.005)
                     self.assertEqual(result["keys"]["passed"], ok, result["keys"]["warnings"])
 
-    def test_a_foot_on_a_platform_does_not_declare_a_floor(self):
+    def test_a_foot_on_a_platform_no_longer_excuses_the_knee(self):
+        with rules.by(63):
+            self.assertTrue(self.author(**kneel(support="step"))[0]["keys"]["passed"])
         result, _, _ = self.author(**kneel(support="step"))
-        self.assertTrue(result["keys"]["passed"], result["keys"]["warnings"])
+        self.assertFalse(result["keys"]["passed"], result["keys"]["warnings"])
         self.assertIn("right knee", result["keys"]["warnings"][0])
 
     def test_only_the_grounded_part_of_a_step_counts(self):
@@ -59,7 +61,8 @@ class KneeFloor(KeyTests):
                      ballistic=[dict(startFrame=12, endFrame=14)])
         self.assertEqual(np.flatnonzero(motion_keys._on_floor(asked, points)).tolist(), [4, 9, 14])
 
-    def test_only_consecutive_frames_below_the_limit_count(self):
+    @rules.by(63)
+    def test_old_knee_check_counts_only_consecutive_frames_below_the_limit(self):
         tracks = body(10)
         xyz = tracks["posed_joints"].copy()
         low = dict(tracks, posed_joints=xyz)
