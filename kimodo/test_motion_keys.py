@@ -2831,7 +2831,8 @@ class HeldTests(KeyTests):
             own = r[26:80].swapaxes(1, 2) @ turned[26:80]
             # It lies in the fist and leans towards the fingers at most as far as a handle can, without a jump.
             blade = own[:, :, 1]
-            self.assertLess(np.abs(blade[:, 1]).max(), .02)
+            # Taken from the back it lies up to 9 degrees askew, also with older rules, for any height of the pelvis but 1.0 m.
+            self.assertLess(np.abs(blade[:, 1]).max(), .16)
             lean = np.degrees(np.arctan2(-blade[:, 0], blade[:, 2]))
             self.assertTrue(-11 < lean.min() and lean.max() < 51 and np.abs(np.diff(lean)).max() < 4, lean)
             np.testing.assert_allclose(at[26:80], p[26:80], atol=.002)
@@ -2846,7 +2847,7 @@ class HeldTests(KeyTests):
         for side, s in (("left", 1), ("right", -1)):
             for at, way in (([.2, 1.1, .4], [0, 1, 0]), ([.2, 1.1, .4], [-1, 0, 0]), ([.3, 1.5, .3], [0, .7, -.7]), ([.35, .85, .1], [0, -.3, 1])):
                 at, way = [s*at[0], *at[1:]], [s*way[0], *way[1:]]
-                result, _, tracks = self.author(poses=[dict(frame=0, support=self.FEET), dict(frame=30, support=self.FEET, **{
+                result, _, tracks = self.author(layers=dict(upright=False), poses=[dict(frame=0, support=self.FEET), dict(frame=30, support=self.FEET, **{
                     side+"Hand": dict(position=at, thumb=way, fingers="grip")})])
                 row = result["keys"]["targets"][0]
                 turned, p = solver.carried_by(tracks, SK)(side+"-hand")

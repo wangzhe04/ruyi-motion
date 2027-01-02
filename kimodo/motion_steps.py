@@ -15,6 +15,7 @@ RAMP, SWING, QUICKEST, FLATTEN = 18, 16, 8, 3
 # Degrees: toes up at the heel strike, heel up when the toes leave, and the same two for a step backwards.
 STRIKE, ROLL, BACK_STRIKE, BACK_ROLL = 18., 54., 26., 16.
 LEG, MAX_ROLL = .994, 68.                     # share of the leg a step may use, before the solver starts to bend it
+STRAIGHT, STANDS = .998, 12                   # the same for who stands upright before and after the walk, and the frames from the one to the other
 # Metres, for a foot that lies flat: the toe joint above the floor and ahead of the ankle, the heel behind it, the ankle.
 TOE_UP, TOE_AHEAD, HEEL, ANKLE = .0204, .1323, .055, .071
 # Metres the body gives up in steps that need no second thought. Deeper ones are planned again with more steps.
@@ -600,20 +601,26 @@ def _tracks(scene, path, where, stances, swings, closing):
     """Lower the pelvis and raise the heels until every leg reaches in every frame. Nobody walks in a deep squat, so a
     leg that needs more than the limit stays short, and the report says so."""
     import numpy as np
-    from motion_keys_solve import MAX_DROP, SIDES as LEGS, apply, body, foot_height
+    from motion_keys_solve import MAX_DROP, SIDES as LEGS, apply, body, ease, foot_height
     count, first = len(where), int(path.frames[0])
     end, yaw = count-1, np.array([path.faces(q) for q in path.q])
     sway, sweep, low, high = _rhythm(path, swings, end, closing)
     side = np.radians(yaw)
+    full, spare = (LEG*sum(float(np.linalg.norm(scene.rest[j])) for j in LEGS["left"]["leg"][1:]))**2, 0.
+    if any(path.lifted):
+        # Who stands upright has straighter legs than who walks. What the height of the stand has added goes as the walk begins, and comes back where it ends.
+        t = np.arange(count)
+        stands, spare = ease(1.-np.minimum(t, end-t)/STANDS), np.interp(t+first, path.frames, path.lifted)
+        where, spare = np.stack((where[:, 0], where[:, 1]-spare*(1.-stands), where[:, 2]), axis=1), spare*stands
+        full = full*(1.+(STRAIGHT/LEG-1.)*stands)**2
     p = np.stack((where[:, 0]+sway*np.cos(side), where[:, 1], where[:, 2]-sway*np.sin(side)), axis=1)
     turned = body(yaw+sweep, *scene.goal[first:first+count, 1:].T)
     hips = {s: p+apply(turned, scene.rest[LEGS[s]["leg"][0]]) for s in SIDES}
-    full = LEG*sum(float(np.linalg.norm(scene.rest[j])) for j in LEGS["left"]["leg"][1:])
 
     def need(s, t, x, low, z, pitch):
         """How far the pelvis has to come down for this leg to reach."""
         flat = (hips[s][t, 0]-x)**2+(hips[s][t, 2]-z)**2
-        return hips[s][t, 1]-low-foot_height(body(0.*pitch, pitch), pitch)-np.sqrt(np.maximum(0., full**2-flat))
+        return hips[s][t, 1]-low-foot_height(body(0.*pitch, pitch), pitch)-np.sqrt(np.maximum(0., (full if np.ndim(full) == 0 else full[t])-flat))
 
     def standing(s, stance, pitch):
         return need(s, np.arange(stance["land"], stance["land"]+len(pitch)), *np.array([_ankle(stance, v) for v in pitch]).T, pitch)
@@ -624,8 +631,6 @@ def _tracks(scene, path, where, stances, swings, closing):
         front = len(pitch) if "lift" not in stance else max(stance["flat"]+1, 2*len(pitch)//5)
         span = slice(stance["land"], stance["land"]+front)
         asked[span] = np.maximum(asked[span], standing(s, stance, pitch)[:front])
-    # What the height of who stands upright has added may go again.
-    spare = np.interp(np.arange(count)+first, path.frames, path.lifted)
     drop = np.minimum(_bob(asked, low, high, end), MAX_DROP+spare)
     for s, stance, pitch in rows:
         if stance.get("roll", 0.) <= 0 or stance["pitch"] < 0:
