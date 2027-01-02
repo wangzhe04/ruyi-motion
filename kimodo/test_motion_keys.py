@@ -2718,8 +2718,8 @@ class ContractTests(KeyTests):
                      dict(frame=75, pelvis=dict(position=[0, ground+after*size, 1.6*size])),
                      dict(frame=199, pelvis=dict(position=[0, ground+after*size, 1.62*size]))]
             return " ".join(self.author(frames=200, poses=poses, characterScale=size, groundMetres=ground)[0]["keys"]["warnings"])
-        self.assertRegex(told(.955), r"walk in frames 0 to 60 is done on bent knees \(\d\d degrees.* Write 1\.00 m")
-        self.assertIn("Write 1.12 m", told(.955, 1.12, ground=.3))
+        self.assertRegex(told(.955), r"walk in frames 0 to 60 is done on bent knees \(\d\d degrees.* Write 1\.008 m")
+        self.assertIn("Write 1.129 m", told(.955, 1.12, ground=.3))
         self.assertNotIn("bent knees", told(1.))
         self.assertNotIn("bent knees", told(.84))
         self.assertNotIn("bent knees", told(.84, 1.12, ground=2.))
