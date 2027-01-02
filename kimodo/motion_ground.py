@@ -86,6 +86,40 @@ def _placed(args, n, size):
     return Placed(args.get("obstacles", ()), moving, homes)
 
 
+def _fitted(solid):
+    # Kit expansion resolves the anchor to numbers. The solid keeps its kind,
+    # softness and local place name, optionally prefixed by the kit name.
+    return (solid.kind == "seat" and solid.soft > 0. and
+            solid.name.rsplit("-", 1)[-1] in ("seat", "cushion", "saddle"))
+
+
+def _astride(solid, placed, xyz):
+    """A narrow face between or beside the thighs can meet their sides below the top."""
+    from motion_keys_solve import SIDES
+    if solid.shape not in ("box", "capsule", "cylinder"):
+        return np.zeros(len(xyz), bool)
+    legs = [joint for side in SIDES.values() for joint in side["leg"][:2]]
+    local = placed.local(solid, xyz[:, legs])-solid.middle
+    way = placed.way(solid, len(xyz))
+    up = np.broadcast_to([0., 1., 0.], xyz[:, 0].shape) if way is None else way[0][:, 1]
+    if solid.shape == "box":
+        # Never mistake the thickness of a tilted board for its width.
+        across = local @ solid.turned
+        half = np.where(abs(up @ solid.turned) > .71, np.inf, solid.half)
+    else:
+        lateral = np.cross(up, solid.b-solid.a)
+        lateral /= np.maximum(1e-9, np.linalg.norm(lateral, axis=1, keepdims=True))
+        across = local @ lateral[:, :, None]
+        half = solid.radius
+    left, knee_l, right, knee_r = across.transpose(1, 0, 2)
+    span = abs(left-right)
+    # Test across the hips, in the face's own coordinates. Parallel thighs
+    # can still sit on a narrow bench. A splayed knee clears its edge by a
+    # thigh radius (about half the hip spacing).
+    outside = np.maximum(abs(knee_l), abs(knee_r))-half
+    return ((span > 2*half) & (outside > .5*span)).any(axis=1)
+
+
 def _seat_gap(world, xyz, place, placed, size, ground):
     """Signed gap in reference metres. A cushion can keep its written compression."""
     patch = motion_seat_support.patch()
@@ -112,10 +146,21 @@ def _seat_gap(world, xyz, place, placed, size, ground):
         if (way := placed.way(solid, len(xyz))) is not None:
             up = way[0][:, 1]
             skin = (skin-way[1][:, None]) @ way[0]
-        d = motion_seat_support._gap(solid, skin, up, size).min(axis=1)
+        samples = motion_seat_support._gap(solid, skin, up, size)
+        d = samples.min(axis=1)
+        # A thigh hanging down the side is not a vertical collision. Where
+        # the skin crosses the finite upper face it is already in contact.
+        astride = _astride(solid, placed, xyz*size)
+        if astride.any():
+            face = samples[astride]
+            above = np.where(face >= 0., face, np.inf).min(axis=1)
+            d[astride] = np.where(np.isfinite(above), np.maximum(d[astride], 0.), np.inf)
         if solid.soft:
             # Leave 2 mm for convergence, the skin between samples and export rounding.
-            d = np.maximum(d, 0.)+np.minimum(d+max(.02, solid.soft)-.002, 0.)
+            depth = max(motion_rules.at("clearance.skin"), solid.soft)-.002
+            if _fitted(solid):
+                depth = max(depth, motion_rules.at("clearance.cushion")*size)
+            d = np.maximum(d, 0.)+np.minimum(d+depth, 0.)
         gap = np.minimum(gap, d/size)
     return gap
 
@@ -189,6 +234,74 @@ def _stays(body, side, limb):
     return np.interp(body.t, *zip(*rows)) if rows else np.ones(body.n)
 
 
+def _room(offset, length):
+    """Vertical travel left before the horizontal reach would straighten a limb."""
+    x, y, z = offset.T
+    return np.maximum(0., np.sqrt(np.maximum(0., length**2-x*x-z*z))-y)
+
+
+def _hand_room(body, side, shoulder, reach):
+    """World and object pins before the arm solve, including holds between written keys."""
+    from motion_keys import implied
+    joint = side+"-hand"
+    room = np.full(body.n, np.inf)
+    targets = {}
+    for pose in body.args["poses"]:
+        hand = pose.get(side+"Hand", {})
+        space = hand.get("space", "world")
+        if "position" not in hand or space in ("pelvis", "chest"):
+            continue
+        f = pose["frame"]
+        targets[f] = body.place(space, hand["position"])
+        if any(s.startswith(joint+"@") for s in pose.get("support", ())):
+            room[f] = _room(shoulder[[f]]-targets[f][[f]], reach)[0]
+    for pin in (*body.windows(joint), *implied(body.args)):
+        if pin["joint"] != joint:
+            continue
+        a, b = pin["startFrame"], pin["endFrame"]
+        if "anchor" in pin:
+            target = body.place(pin["object"], pin["anchor"])
+        else:
+            # Like the arm solver, take the first placement inside a hold,
+            # otherwise keep the last placement leading into it.
+            f = next((f for f in targets if a <= f < b), max((f for f in targets if f < a), default=None))
+            if f is None:
+                continue
+            target = body.place(pin["object"], body.local(pin["object"], targets[f][f], f))
+        room[a:b] = np.minimum(room[a:b], _room(shoulder[a:b]-target[a:b], reach))
+    return room
+
+
+def _limit(body, xyz, dy, *, solved):
+    """Preserve world contacts. Legs are solved before the seat, arms before the floor."""
+    from motion_keys_solve import SIDES
+    if not (dy > 0.).any():
+        return dy
+    room = np.full(body.n, np.inf)
+    for side, spec in SIDES.items():
+        for limb, chain in (("foot", spec["leg"]), ("hand", spec["arm"])):
+            joint = side+"-"+limb
+            top, mid, end = chain[-3:]
+            full = np.linalg.norm(body.rest[mid])+np.linalg.norm(body.rest[end])
+            if limb == "hand" and not solved:
+                reach = full+np.linalg.norm(spec["palm"])
+                room = np.minimum(room, _hand_room(body, side, xyz[:, top], reach))
+                continue
+            # A written foot has to reach throughout its approach too. Clipping
+            # the lift only on the first planted frame would introduce a step.
+            written = limb == "foot" and any("position" in p.get(side+"Foot", {}) for p in body.args["poses"])
+            fixed = np.full(body.n, written)
+            for row in body.windows(joint):
+                fixed[row["startFrame"]:row["endFrame"]] = True
+            for p in body.args["poses"]:
+                if any(s.startswith(joint+"@") for s in p.get("support", ())):
+                    fixed[p["frame"]] = True
+            spare = _room(xyz[:, top]-xyz[:, end], .995*full)
+            fixed &= _stays(body, side, limb) > 0.
+            room[fixed] = np.minimum(room[fixed], spare[fixed])
+    return np.minimum(dy, room)
+
+
 def _move(body, world, xyz, dy, *, hands=True):
     """Keep planted soles and placed palms in world space, including their orientation."""
     from motion_edit import solve_limb
@@ -228,8 +341,7 @@ def kneel(body, plans):
         target[:, 1] += foot_height(turned, pitch)
         leg = body.limb_leg(side, body.base_r, body.r[:, 0], body.p)
         offset = leg.origin-target
-        limit = np.sqrt(np.maximum(0., (.995*leg.full)**2-offset[:, 0]**2-offset[:, 2]**2))
-        room = np.minimum(room, np.maximum(0., limit-offset[:, 1]))
+        room = np.minimum(room, _room(offset, .995*leg.full))
         support = side+"-knee@ground"
         if support not in knees:
             continue
@@ -398,6 +510,7 @@ def seated(body):
             for s in seats:
                 gap = _seat_gap(world, xyz, s.split("@")[1], placed, body.size, body.ground)
                 dy += _seat_lift(body.args["poses"], s, gap-moved, body.size, before)
+            dy = _limit(body, xyz, dy, solved=False)
             if abs(dy).max() <= .001:
                 break
             _move(body, world, xyz, dy, hands=False)
@@ -439,6 +552,7 @@ def rest(body):
         if "pelvis@ground" in supports:
             gap = _seat_gap(world, xyz, "ground", (), body.size, body.ground)
             dy = _curve(body.args["poses"], "pelvis@ground", gap, body.size)
+            dy = _limit(body, xyz, dy, solved=True)
             if abs(dy).max() > .001:
                 _move(body, world, xyz, dy)
                 world, xyz = forward(body.r, body.p, body.sk, body.rest)
@@ -588,6 +702,10 @@ def describe(keys, args, tracks, sk, points):
                         if line["frame"] == f:
                             line["body"] = line["body"].replace("sits on "+place, ("does not touch " if known else "unverified support ")+place)
                 kind = "away"
+            elif part == "pelvis" and gap[f]*stage.size < -.002:
+                text = (f"At frame {f} the pelvis needs {-gap[f]*stage.size:.3f} m more lift to clear {place}. "
+                        "Keep the feet and hands within reach.")
+                kind = "below"
             elif part.endswith("-knee") and gap[f]*stage.size < -motion_rules.at("floor.skin")["warn"]:
                 text = f"The {side} knee is {-gap[f]*stage.size:.3f} m below the floor at frame {f}."
                 kind = "below"
