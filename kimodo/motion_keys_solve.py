@@ -3900,6 +3900,9 @@ class Solver:
         self.pelvis()
         self.joints()
         self.heading = body(self.yaw)
+        if motion_rules.rule() >= 64 and self.seen and not self.based:
+            import motion_ground
+            motion_ground.delivered(self)
         # Feet only need the pelvis. They may lower it, so the chest and arms come later.
         self.legs_before_chest()
         self.torso()

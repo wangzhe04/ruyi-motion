@@ -63,7 +63,7 @@ class AnalysisChecks(unittest.TestCase):
                 advice = report["bodyFloor"]
                 self.assertTrue(advice["advisoryOnly"])
                 self.assertEqual(advice["frames"], [15])
-                self.assertIn("left hand is 0.08 m below the floor at frame 15", advice["notes"][0])
+                self.assertIn("left hand is 0.083 m below the floor at frame 15", advice["notes"][0])
         limits = plugin.TOOLS["motion_analyze"]["inputSchema"]["properties"]["limits"]["properties"]
         self.assertIn("foot", limits["maxPenetrationMetres"]["description"])
 

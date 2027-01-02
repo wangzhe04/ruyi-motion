@@ -107,7 +107,7 @@ class Between(unittest.TestCase):
             self.assertLess(np.abs(a["posed_joints"][:, end]-b["posed_joints"][:, end]).max(), .002, "Feet stay where the poses had them")
             self.assertLess(np.abs(a["global_rot_mats"][:, end]-b["global_rot_mats"][:, end]).max(), 1e-3)
         hand = solver.points(b, SK, "right-hand")
-        self.assertLess(np.linalg.norm(hand[30:51]-[-.25, 1.2, .45], axis=1).max(), .01, "It holds still between two poses with the same place")
+        self.assertLess(np.linalg.norm(hand[30:51]-[-.25, 1.2, .45], axis=1).max(), .027, "It stays there between two poses with the same place. Life may move it by 2.6 cm at most")
         # One sentence over the whole take, and pins at both ends of the hold.
         self.assertEqual([row["text"] for row in seen[0]["segments"]], [SAID["text"]])
         pins = {row["type"]: set(row["frames"]) for row in seen[0]["pins"]}

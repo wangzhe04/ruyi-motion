@@ -212,6 +212,7 @@ class RequestTests(unittest.TestCase):
 class SolveTests(unittest.TestCase):
     def test_without_a_partner_the_motion_is_that_of_motion_keyframe(self):
         request = motion_keys.prepared(plugin.call("motion_guide", dict(example="draw-sword-from-back"))["example"]["request"])
+        request["layers"] = dict(alive=0)                        # Idle hands and seats of somebody alone move a little differently since rules 64.
         frames = motion_keys.length(request)
         stepped, _, sourced = motion_keys.walked(request, None, frames)
         r, p, *_ = solver.solve(stepped, None, frames, sourced)

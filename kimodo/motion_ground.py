@@ -167,6 +167,13 @@ def _seat_lift(rows, support, gap, size, written):
     return height-written
 
 
+def _stays(body, side, limb):
+    """1 where this limb keeps its place in the scene, 0 where its place is written from the hips or the chest and goes along with them."""
+    key = side+limb.title()
+    rows = [(p["frame"], float(p[key].get("space", "world") not in ("pelvis", "chest"))) for p in body.args["poses"] if "position" in p.get(key, {})]
+    return np.interp(body.t, *zip(*rows)) if rows else np.ones(body.n)
+
+
 def _move(body, world, xyz, dy, *, hands=True):
     """Keep planted soles and placed palms in world space, including their orientation."""
     from motion_edit import solve_limb
@@ -174,9 +181,9 @@ def _move(body, world, xyz, dy, *, hands=True):
     shift = np.zeros_like(body.p)
     shift[:, 1] = dy
     for side in ("left", "right"):
-        solve_limb(body.r, data, body.sk, side+"-foot", -shift)
+        solve_limb(body.r, data, body.sk, side+"-foot", -shift*_stays(body, side, "foot")[:, None])
         if hands and (any("position" in p.get(side+"Hand", {}) for p in body.args["poses"]) or body.windows(side+"-hand")):
-            solve_limb(body.r, data, body.sk, side+"-hand", -shift)
+            solve_limb(body.r, data, body.sk, side+"-hand", -shift*_stays(body, side, "hand")[:, None])
     body.p += shift
 
 
@@ -384,6 +391,25 @@ def seated(body):
         _pickup(body, body.p[:, 1]-before)
 
 
+def _gently(lift, step=.004):
+    """A hand that the floor holds up comes to that height and leaves it by at most `step` metres a frame. All at once is a jolt through the whole arm."""
+    up = np.maximum(lift, 0.)
+    for order in (slice(None), slice(None, None, -1)):
+        y = up[order]
+        for j in np.flatnonzero(y[:-1] > step):
+            for k in range(j+1, len(y)):
+                if y[k] >= y[k-1]-step:
+                    break
+                y[k] = y[k-1]-step
+    return np.where(up > np.maximum(lift, 0.), up, lift)
+
+
+def delivered(body):
+    """Who sits or lies on the floor was moved there after the limbs. What is read back goes by the height that the file has, or a hand beside the hips looks out of reach by as much."""
+    if "pelvis@ground" in _supports(body.args):
+        body.p[:, 1] = body.seen["root_positions"][:, 1]
+
+
 def rest(body):
     from motion_edit import solve_limb
     from motion_keys_solve import forward
@@ -418,6 +444,7 @@ def rest(body):
                 else:
                     lift[:, 1] = np.maximum(-gap, 0.)
                 if abs(lift).max() > .001:
+                    lift[:, 1] = _gently(lift[:, 1])
                     solve_limb(body.r, dict(global_rot_mats=world, posed_joints=xyz), body.sk, joint, lift)
                     if joint+"@ground" in supports:
                         # Measure against the intended move, even if unreachable.

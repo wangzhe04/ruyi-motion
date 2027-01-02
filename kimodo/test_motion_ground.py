@@ -1,4 +1,6 @@
 """Check the delivered surface, independently of the solver's contact points."""
+import json
+from pathlib import Path
 import unittest
 
 import numpy as np
@@ -275,6 +277,17 @@ class GroundTests(test_motion_keys.KeyTests):
         angle = np.degrees(np.arccos(-arm[:, 1]/np.linalg.norm(arm, axis=1)))
         self.assertLess(angle[80:].max(), 55.)
         self.assertFalse(any(hit["part"].startswith("left-") for hit in result["keys"]["clearance"]))
+
+    def test_a_shoulder_roll_keeps_its_hands_and_sets_them_down_without_a_jolt(self):
+        """The hips came down to the floor by 3.6 cm, and hands and feet that are written from the hips stayed behind. The left hand rose by 2 cm in one frame, which turned its arm by 24 degrees."""
+        request = json.loads((Path(motion_keys.__file__).parent/"guide/examples/combat-roll-forward.json").read_text("utf8"))["request"]
+        result, data, _ = self.author(**motion_keys.prepared(request))
+        keys = result["keys"]
+        self.assertTrue(keys["passed"], keys["warnings"])
+        self.assertLess(max(row["errorMetres"] for row in keys["targets"]), .01)
+        self.assertEqual([row for row in keys["reach"] if row["maxShortfallMetres"] > .02], [])
+        self.assertNotIn("left-arm", [row["part"] for row in keys["interaction"]["worst"] if row["kind"] in ("single_frame_pop", "pose_jump")])
+        self.assertTrue(motion_keys.verify(data, motion_keys.prepared(request), result)["passed"])
 
     def test_lying_on_back_side_and_belly(self):
         for pitch, roll in ((-90, 0), (0, 90), (90, 0)):
