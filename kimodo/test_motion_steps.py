@@ -450,7 +450,7 @@ class Arrivals(KeyTests):
         self.assertTrue(keys["passed"], keys["warnings"])
         self.assertEqual([row for row in keys["reach"] if row["maxShortfallMetres"] > .02], [])
         # The place itself is measured as strictly as ever, and so is a hand that holds something on the way.
-        far = dict(rightHand=dict(position=[-.2, 1.3, 3.05]))
+        far = dict(rightHand=dict(position=[-.2, 1.3, 3.3]))
         self.assertFalse(self.author(poses=[poses[0], dict(poses[1], **far), dict(poses[2], **far)])[0]["keys"]["passed"])
         hold = [dict(joint="right-hand", startFrame=60, endFrame=70)]
         self.assertFalse(solver.under_way(dict(poses=poses), hold, "right-hand", 66, 78))

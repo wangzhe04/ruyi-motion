@@ -3909,6 +3909,10 @@ class Solver:
         if motion_rules.rule() >= 64 and not self.based:
             import motion_ground
             motion_ground.seated(self)
+        if motion_rules.rule() >= 64 and self.seen and not self.based and any(gait.get("walking") for gait in self.args.get("gait", ())):
+            # A walk tips the hips and the back after everything was solved, and arms go along. A place at the chest is read from the chest that the file has.
+            self.p, self.r[:, 0] = self.seen["root_positions"].copy(), self.seen["global_rot_mats"][:, 0]
+            self.chest = self.seen["global_rot_mats"][:, 3].copy(), self.seen["posed_joints"][:, 3].copy()
         self.arms()
         self.watch()
         if motion_rules.rule() >= 64 and not self.based and not self.seen:
