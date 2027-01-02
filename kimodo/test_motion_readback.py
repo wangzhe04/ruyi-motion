@@ -200,6 +200,14 @@ class ReadbackTest(unittest.TestCase):
         self.assertLess(back.rhythm(even, SK)["spread"], .2)
         self.assertGreater(back.rhythm(uneven, SK)["spread"], .45)
         self.assertIn("rhythm may be too even", " ".join(back.acting(even, SK)[0]))
+        # The same pulse on a body that travels at 1 m/s is a walk and has no beats of acting.
+        walk = {key: np.array(value, copy=True) for key, value in even.items() if key in ("posed_joints", "global_rot_mats", "local_rot_mats", "root_positions")}
+        way = np.arange(len(walk["posed_joints"]))/30.
+        walk["posed_joints"][..., 2] += way[:, None]
+        walk["root_positions"][:, 2] += way
+        self.assertIsNone(back.rhythm(walk, SK))
+        with motion_rules.by(63):
+            self.assertIsNotNone(back.rhythm(walk, SK))
         self.assertNotIn("rhythm", " ".join(back.acting(uneven, SK)[0]))
         # Few beats prove nothing, and walking is even by nature.
         self.assertIsNone(back.rhythm(swing([0, 15, 30, 45, 60, 75, 90, 105]), SK))

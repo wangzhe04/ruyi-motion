@@ -757,6 +757,10 @@ def rhythm(tracks, sk):
         return None
     speed = np.convolve(np.linalg.norm(np.diff(x, axis=0), axis=-1).mean(axis=1)*30, np.ones(5)/5, "same")
     lows = [i for i in range(3, len(speed)-3) if speed[i] == speed[i-3:i+4].min()]
+    if rules.rule() >= 64:
+        # Somebody who walks slows down a little into every step, and steps are even. While the hips travel on that is no beat.
+        travel = np.convolve(np.linalg.norm(np.diff(tracks["posed_joints"][:, names.index("Hips")][:, [0, 2]], axis=0), axis=1)*30, np.ones(5)/5, "same")
+        lows = [i for i in lows if travel[i] < .4]
     gaps = np.diff([a for a, b in zip(lows, [*lows[1:], 10**9]) if b-a > 2])
     if len(gaps) < 10:
         return None
