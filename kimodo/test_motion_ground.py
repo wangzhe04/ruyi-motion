@@ -127,6 +127,65 @@ class GroundTests(test_motion_keys.KeyTests):
                 seat_skin = motion_seat_support.patch().points_at(tracks["global_rot_mats"], tracks["posed_joints"])
                 self.assertLess(abs(seat_skin[..., 1].min(axis=1)-.4).max(), .01)
 
+    def test_straddling_a_beam(self):
+        import motion_ground
+        from motion_solids import Placed
+
+        beam = dict(name="beam", boxMin=[-.075, 0., -.6], boxMax=[.075, .8, .6])
+        pose = sit(.98, "beam", .1)
+        for side, sign in (("left", 1), ("right", -1)):
+            pose[side+"Foot"]["position"][0] = sign*.30
+            pose[side+"Hand"] = dict(relax=True)
+        _, _, tracks = self.author(**hold(pose, obstacles=[beam]))
+        np.testing.assert_allclose(tracks["root_positions"][:, 1], .98, atol=.01)
+
+        # Hold the pose fixed so a reach limit cannot hide a wrong contact.
+        def gap(solid):
+            return motion_ground._seat_gap(tracks["global_rot_mats"], tracks["posed_joints"],
+                                           "beam", Placed([solid]), 1., 0.)
+
+        np.testing.assert_allclose(gap(beam), 0., atol=.01)
+        self.assertLess(gap(dict(beam, boxMin=[-.4, 0., -.6], boxMax=[.4, .8, .6])).max(), -.04)
+
+    def test_kit_seat_keeps_its_fitted_height(self):
+        pose = sit(.56, "seat", .42)
+        pose.update(pelvis=dict(anchor="seat"), leftHand=dict(relax=True), rightHand=dict(relax=True))
+        args = motion_keys.prepared(hold(pose, kits=[dict(preset="chair")]))
+        _, _, tracks = self.author(**args)
+        np.testing.assert_allclose(tracks["root_positions"][:, 1], args["poses"][0]["pelvis"]["position"][1], atol=.001)
+
+    def test_planted_foot_limits_the_lift(self):
+        seat = dict(name="ledge", boxMin=[-.5, .65, -.2], boxMax=[.5, .84, .2])
+        pose = dict(sit(.94, "ledge", .25), leftHand=dict(relax=True), rightHand=dict(relax=True))
+        result, _, tracks = self.author(**hold(pose, obstacles=[seat]))
+        self.assertGreater(tracks["root_positions"][0, 1], .96)
+        self.assertLess(max(t["errorMetres"] for t in result["keys"]["targets"]), .002)
+        self.assertIn("reach", str(result["keys"].get("supportNotes")))
+
+    def test_hand_on_a_fixed_grip_limits_the_whole_hold(self):
+        seat = dict(name="ledge", boxMin=[-.2, .25, -.2], boxMax=[.2, .43, .2])
+        pose = dict(sit(.54, "ledge", .42), leftHand=dict(position=[.32, .38, .1]), rightHand=dict(relax=True))
+        pose["support"].append("left-hand@grip")
+        grip = dict(name="grip", boxMin=[.30, .34, .08], boxMax=[.34, .36, .12], ghost=True)
+        result, _, tracks = self.author(**hold(pose, obstacles=[seat, grip]))
+        palm = solver.points(tracks, test_motion_keys.SK, "left-hand")
+        self.assertGreater(tracks["root_positions"][:, 1].min(), .55)
+        self.assertLess(np.linalg.norm(palm-pose["leftHand"]["position"], axis=1).max(), .001)
+        self.assertIn("reach", str(result["keys"].get("supportNotes")))
+
+    def test_seated_examples(self):
+        import motion_recipes
+        for name, frame, height in (("climb-through-window", 56, .98), ("get-on-bicycle", 67, .93),
+                                    ("enter-tight-gap", 91, .612)):
+            with self.subTest(name=name):
+                args = motion_keys.prepared(motion_recipes.example(name)["request"])
+                result, data, tracks = self.author(**args)
+                keys = result["keys"]
+                self.assertTrue(keys["passed"], keys["warnings"])
+                self.assertAlmostEqual(tracks["root_positions"][frame, 1], height, delta=.01)
+                self.assertLess(max(t["errorMetres"] for t in keys["targets"]), .02)
+                self.assertTrue(motion_keys.verify(data, args, result)["passed"])
+
     def test_rising_past_the_edge_does_not_start_by_sinking(self):
         bench = dict(name="bench", boxMin=[-.5, .25, -.4], boxMax=[.5, .5, 0.])
         poses = []
