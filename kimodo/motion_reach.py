@@ -129,7 +129,7 @@ class Trunk:
             walks = "move" in args["poses"][i] if placed else walks or "move" in args["poses"][i]
         self.at = np.array([args["poses"][i]["frame"] for i in self.own])
         self.turns = np.zeros((len(self.own), 3))
-        self.now, self.peaks = None, {}
+        self.now, self.peaks, self.strides = None, {}, np.zeros((2, len(self.own)), bool)
 
     def solver(self, args):
         import motion_keys
@@ -140,7 +140,11 @@ class Trunk:
 
     def written(self):
         """What the poses say of the trunk, in the order of FIELDS: without the breath and the sway, which come on top, and with what goes on between two poses that say it."""
-        found, *_ = self.solver(dict(self.args, layers=dict(self.args.get("layers", {}), alive=0)))
+        found, _, stepped, _ = self.solver(dict(self.args, layers=dict(self.args.get("layers", {}), alive=0)))
+        # In a walk the chest turns against the hips by itself. A twist written into one would end that.
+        for a, b in ((row["startFrame"], row["endFrame"]) for row in stepped.get("gait", ())):
+            if any("auto" in row and a < row["frame"] < b and "twistDegrees" in row.get("spine", {}) for row in stepped["poses"]):
+                self.strides |= (a < self.at) & (self.at < b), (a <= self.at) & (self.at <= b)
         return np.column_stack((found.goal[:, 1:], found.bent))[self.at]
 
     def solve(self, rows):
@@ -194,10 +198,12 @@ class Trunk:
                 able = [j for j in range(len(self.own)) if self.free[j] and (part != "pelvis" or self.hips[j])]
                 if k not in able:
                     continue
-                here = able.index(k)
+                here, twist = able.index(k), name == "twistDegrees"
+                if twist and self.strides[0][k]:
+                    continue
                 if m in changed.get(k, ()):
                     mine[m] = whole[k][m]
-                elif name not in said.get(part, {}) and any(m in changed.get(j, ()) for j in (*able[max(0, here-1):here], *able[here+1:here+2])):
+                elif name not in said.get(part, {}) and not (twist and self.strides[1][k]) and any(m in changed.get(j, ()) for j in (*able[max(0, here-1):here], *able[here+1:here+2])):
                     mine[m] = round(float(self.now[k][m]))+0
             if mine:
                 row = dict(frame=int(self.at[k]))
@@ -285,6 +291,12 @@ def errors(keys):
     """What an animator would call an error, and every place that a hand or foot misses."""
     return (keys.get("interaction", {}).get("counts", {}).get("error", 0),
             sum(row["maxShortfallMetres"] > TARGET for row in keys["reach"])+sum(not row["passed"] for name in ("targets", "contacts") for row in keys[name]))
+
+
+def sunk(before, after, args, sk):
+    """Whether a part of the body goes deeper into the floor for it. Fingers that point down at a low place do, when the hand gets there."""
+    from motion_readback import grounded
+    return bool(grounded(after, sk, before=before, scale=args.get("characterScale", 1.), ground=args.get("groundMetres", 0.))[0])
 
 
 def helped(before, after):

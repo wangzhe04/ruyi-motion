@@ -1067,7 +1067,7 @@ def keyframe(job, args, progress, *, close=None):
     if motion_reach.short(args, take.keys):
         if found := motion_reach.propose(args, sk):
             other = made(motion_reach.merged(args, found["poses"]), "reach.npz")
-            if motion_reach.helped(take.keys, other.keys):
+            if motion_reach.helped(take.keys, other.keys) and not motion_reach.sunk(*(solver.replay(one.values, sk) for one in (take, other)), args, sk):
                 take, lent, original = other, found, motion_reach.kept(original, args, found["poses"])
                 (job / "reach.npz").replace(job / "motion.npz")
             else:

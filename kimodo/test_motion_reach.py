@@ -194,6 +194,28 @@ class ReachTests(KeyTests):
         self.assertGreater(rows[50]["spine"]["leanDegrees"], 8)
         self.assertIn("pelvis", rows[60])
 
+    def test_no_twist_goes_into_a_walk(self):
+        """A walk turns the chest against the hips by itself, until somebody writes a twist into it."""
+        walk = [dict(frame=0, move="walk", support=STAND, pelvis=dict(position=[0, 1., 0])), dict(frame=45, move="walk", pelvis=dict(position=[0, 1., 1.])), dict(frame=90, pelvis=dict(position=[0, 1., 2.]))]
+        args = dict(frames=160, poses=[*walk, dict(frame=110, pelvis=dict(position=[0, 1., 2.]), rightHand=dict(position=[-.1, 1.15, 2.8])),
+                                       dict(frame=140, pelvis=dict(position=[0, 1., 2.]), rightHand=dict(relax=True))])
+        result, _, tracks = self.author(**args)
+        told = {row["frame"]: row for row in result["keys"]["reachLean"]["poses"]}
+        self.assertIn("twistDegrees", told[110]["spine"])
+        self.assertFalse([f for f in (0, 45, 90) if "twistDegrees" in told.get(f, {}).get("spine", {})])
+
+    def test_a_hand_does_not_go_into_the_floor_for_it(self):
+        """Fingers that point down at a place 3 cm high stand in the floor when the hand gets there."""
+        def low(y):
+            sits = dict(support=STAND, pelvis=dict(position=[.04, .525, .07], pitchDegrees=12), leftFoot=dict(position=[.12, 0, .23]), rightFoot=dict(position=[-.19, 0, .35]))
+            bent = dict(sits, spine=dict(leanDegrees=62, sideDegrees=12, twistDegrees=16))
+            hand = dict(position=[.47, y, .4], palm=[-1, 0, 0], thumb=[0, 0, 1])
+            return dict(frames=80, poses=[dict(sits, frame=0, spine=dict(leanDegrees=20)), dict(bent, frame=40, leftHand=hand), dict(bent, frame=70)])
+        down, above = (self.author(**low(y))[0]["keys"] for y in (.03, .06))
+        self.assertIn("reachLean", above)
+        self.assertNotIn("reachLean", down)
+        self.assertTrue(any(text.startswith("leftHand is") for text in down["warnings"]), down["warnings"])
+
     def test_sizes_and_floors(self):
         for size, floor in ((.8, 0.), (1.2, .3)):
             with self.subTest(size=size):
