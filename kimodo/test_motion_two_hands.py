@@ -199,9 +199,15 @@ class OneBody(unittest.TestCase):
 
     def test_hips_that_turned_for_a_reach_turn_back(self):
         there = dict(leftHand=dict(position=[.65, .9, .2]), rightHand=dict(position=[.45, .9, .4]))
-        poses, _, _ = planned(dict(frames=130, poses=[dict(frame=0, way="auto"), dict(frame=40, **there), dict(frame=60, **there), dict(frame=100, leftHand=dict(relax=True), rightHand=dict(relax=True))]))
+        args = dict(frames=130, poses=[dict(frame=0, way="auto"), dict(frame=40, **there), dict(frame=60, **there), dict(frame=100, leftHand=dict(relax=True), rightHand=dict(relax=True))])
+        stand = dict(args, contacts=[dict(joint=side+"-foot", startFrame=0, endFrame=130) for side in ("left", "right")])
+        poses, _, _ = planned(stand)
         self.assertNotEqual(poses[60]["pelvis"].get("yawDegrees", 0), 0)
         self.assertEqual(poses[100]["pelvis"]["yawDegrees"], 0)
+        # Free feet turn along, and then he stays as he stands.
+        poses, rows, _ = planned(args)
+        self.assertEqual(rows[0]["turnDegrees"], 61)
+        self.assertEqual({poses[f]["pelvis"]["yawDegrees"] for f in (40, 60, 100)}, {61})
 
     def test_what_the_pose_says_about_the_body_is_kept(self):
         args = crate()

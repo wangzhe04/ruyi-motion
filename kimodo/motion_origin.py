@@ -24,6 +24,12 @@ class Origin:
             self.complaint = "request.json cannot be read"
         self.args = self.request.get("args", {}) if isinstance(self.request, dict) else {}
         self.operation = self.request.get("name") if isinstance(self.request, dict) else None
+        if self.operation == "motion_keyframe" and not self.performer:
+            from motion_own_times import as_solved
+            try:
+                self.args = as_solved(self.args, json.loads((folder/"edit.json").read_text("utf8"))["keys"])
+            except (OSError, ValueError, LookupError, TypeError, AttributeError):
+                pass                                            # A take without its receipt is read by what was written.
         if self.performer:
             number = int(folder.name)
             self.me = self.performer["performers"][number-1]

@@ -12,7 +12,7 @@ import motion_keys_solve as solver
 from motion_load_clearance import collisions, grave, said
 import motion_rules
 from motion_solids import turned
-from test_motion_keys import KeyTests, older_legs
+from test_motion_keys import KeyTests, NAMES, older_legs
 from test_motion_way_path import pull
 
 
@@ -912,8 +912,11 @@ class Feedback(KeyTests):
             old, first, _ = self.author(**args)
         result, data, _ = self.author(**args)
         keys = result["keys"]
-        for name in ("local_rot_mats", "root_positions"):
-            np.testing.assert_array_equal(first[name], data[name])
+        # The free left arm hangs differently since rule 64.
+        names = NAMES
+        rest = [i for i, name in enumerate(names) if not name.startswith("Left") or name in ("LeftLeg", "LeftShin", "LeftFoot", "LeftToeBase")]
+        np.testing.assert_array_equal(first["root_positions"], data["root_positions"])
+        np.testing.assert_allclose(first["local_rot_mats"][:, rest], data["local_rot_mats"][:, rest], atol=1e-9)
         self.assertEqual(keys["wayRequests"], old["keys"]["wayRequests"])
         # From rule 64 on a load this deep inside something fails the take. Until then it was only listed.
         self.assertEqual((keys["passed"], old["keys"]["passed"]), (False, True))

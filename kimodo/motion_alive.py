@@ -6,6 +6,7 @@ legs and the hands on things after that, so whatever stands or holds stays where
 from functools import cached_property
 import math
 
+import motion_idle
 import motion_rules
 import motion_timeline
 
@@ -64,7 +65,8 @@ def look_of(args):
 
 
 def wanted(args):
-    return any(spec_of(args).values()) or bool(args.get("style")) or any("shoulders" in p or p.get("accent") for p in args.get("poses", ()))
+    return (any(spec_of(args).values()) or bool(args.get("style")) or motion_idle.breathing_arms(args)
+            or any("shoulders" in p or p.get("accent") for p in args.get("poses", ())))
 
 
 def idle_arm(args, side, n, *, reference=False):
@@ -77,7 +79,8 @@ def idle_arm(args, side, n, *, reference=False):
     from motion_readback import _closed
     key, joint, t = side+"Hand", side+"-hand", np.arange(n)
     keys = {}
-    for row in args["poses"]:
+    poses = args.get("_idlePoses", args["poses"]) if reference else args["poses"]
+    for row in poses:
         hand, pose = row.get(key, {}), row.get("pose", {})
         if reference and "position" in hand and not hand.get("swings"):
             keys[row["frame"]] = 1.
@@ -281,7 +284,8 @@ class Life:
         """clock are the frames of the request that every delivered frame shows, if something else has changed them already."""
         import numpy as np
         self.args, self.n, self.t, self.poses = args, n, np.arange(n, dtype=float), args.get("poses", ())
-        self.spec, self.look, self.on = spec_of(args), look_of(args), wanted(args)
+        self.spec, self.look = spec_of(args), look_of(args)
+        self.on = wanted(args) or bool(args.get("_idlePaths"))
         self.loop = closed(self.poses)
         flights, planned = ([(row["startFrame"], row["endFrame"]) for row in args.get(key, ())] for key in ("ballistic", "gait"))
         self.still = [*flights, *planned]
@@ -304,7 +308,9 @@ class Life:
         if self.on and motion_rules.rule() >= 18 and args.get("layers", {}).get("phrasing"):
             import motion_phrasing
             self.phrase = motion_phrasing.plan(args, self.clock, self.gain, self.still, self.loop)
-        self.reaches = reaches(args) if self.on else []
+        # Moving a resting palm must not cue another reach, look or weight shift.
+        original = dict(args, poses=args["_idlePoses"]) if "_idlePoses" in args else args
+        self.reaches = reaches(original) if self.on else []
         self.p = np.zeros((n, 3))
         self.moved = {}                       # how far a hand of the body is from its written place, metres of the scene
         # Outside of flights, and also outside of planned steps, whose pelvis and feet are made for each other.
@@ -564,6 +570,10 @@ class Life:
             out = np.clip(tilt, [-15., -4.], [70., 40.])*[.85, .7]*ease((up[:, 1:2]-.2)/.3)*min(1., 2.*max(self.spec["drag"], self.look["lean"]/20.))
             out[:, 0] *= 1.-.85*self.lowers
         out[:, 1] += self.look["out"]
+        if motion_idle.breathing_arms(self.args):
+            breath = self.args["layers"]["breath"]
+            phase = self.t/(FPS*breath.get("periodSeconds", 4.)) % 1.
+            out[:, 0] -= np.where(phase < .4, ease(phase/.4), ease((1.-phase)/.6))*min(1.5, breath.get("amplitudeDegrees", 1.))
         if size > 0:
             # Two arms at rest never hang alike: one is a little farther ahead, and both wander on their own.
             lean, away, first, second = (2.5, -2., 1.7, 4.4) if side == "left" else (-1.5, .6, 3.6, .9)
@@ -574,7 +584,7 @@ class Life:
             swung = spring(push*.1, 1.15 if side == "left" else 1.05, .24, self.loop)*size
             out += np.clip(swung, -20., 20.)*[1., .5]
         out[:, 1] = np.maximum(out[:, 1], -5.)
-        return out*self.arm_gain[side][:, None]
+        return motion_idle.follow(self, side, out)*self.arm_gain[side][:, None]
 
     def bend(self, side):
         """Degrees that the elbow of a hanging arm is bent: it is never straight at rest, and the two are not alike."""
@@ -585,8 +595,9 @@ class Life:
         """Where a hand of the body really is, and how its wrist gives way. chest is (rotation, origin), mine says how much of each frame belongs
         to the body, and beside how much of that is a place that was given beside the pelvis."""
         import numpy as np
+        point = motion_idle.guide(self, side, motion_idle.release(self, side, point))
         if not self.on or not (mine > 0).any():
-            return point, np.zeros(self.n)
+            return motion_idle.breathe(self, side, point, chest), np.zeros(self.n)
         rotation, origin = chest
         local = np.einsum("nji,nj->ni", rotation, point-origin)
         look, sign = self.look, 1. if side == "left" else -1.
@@ -614,7 +625,7 @@ class Life:
             # The hand trails: led by its back it closes, led by its palm it bends back. It flicks on when the arm stops.
             wrist = spring(-np.sum(way*facing, axis=1)*(2*np.pi*2.6/FPS)**2*7., 2.6, .4, self.loop)*size
             wrist = np.clip(wrist, -20., 20.)*away
-        return point, wrist
+        return motion_idle.breathe(self, side, point, chest), wrist
 
     def clear(self, local):
         """0 for a hand that touches its own trunk or head, 1 for one in the air. local is seen from the chest."""

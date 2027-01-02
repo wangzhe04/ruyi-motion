@@ -13,6 +13,7 @@ import motion_drive
 import motion_face
 import motion_hits
 import motion_continue
+import motion_idle
 import motion_kit
 from motion_library import npz
 import motion_pins
@@ -787,9 +788,12 @@ def fewer(rows, args, tracks, sk):
     return [dict(row, frames=motion_pins.spread(row["frames"], fast, touched)) for row in rows]
 
 
-def chosen(args, *, told=True, feedback=None):
+def chosen(args, *, told=True, feedback=None, _retry=True):
     """The request with the body wherever a pose leaves it to the engine by `way`, and what a body would do in the other places. That is asked once, before
     any step is planned. told=False: only what the poses ask for, while a change is tried."""
+    if motion_rules.rule() >= 64 and args.get("objects"):
+        import motion_own_times
+        args = motion_own_times.wait(args)
     if motion_rules.rule() < 8 or "base" in args or not told and not any("way" in pose for pose in args["poses"]):
         return args, None
     import motion_ways
@@ -804,6 +808,10 @@ def chosen(args, *, told=True, feedback=None):
     if feedback is not None and motion_rules.rule() >= 10 and any("way" in row for row in small["poses"]):
         options = dict(feedback=feedback, requested=small["poses"])
     rows = motion_ways.advise(dict(small, poses=own), args.get("characterScale", 1.), **options)
+    if _retry and rows and any("delayFrames" in row for row in rows):
+        import motion_way_walk
+        if later := motion_way_walk.retime(args, rows, feedback):
+            return later
     if rows and motion_rules.rule() >= 11:
         import motion_way_path
         rows = motion_way_path.guard(args, rows, feedback)
@@ -935,12 +943,15 @@ def walked(args, base, frames, *, loaded=None):
             pivot = dict(pivot, pose=dict(pivot["pose"], pelvis=dict(pivot["pose"]["pelvis"], position=[x, high, z])))
         wrote = motion_steps.pivoted(wrote, pivot)
         args = upright(wrote)
+    if "_approaches" in stepped:
+        import motion_way_walk
+        motion_way_walk.swings(stepped)
     turns = {}
     if motion_rules.rule() >= 64 and gestures:
         # Merge after among(), so a generated twist cannot be mistaken for
         # an authored one and cancel the other turns of this walk.
         turns = {p["frame"]: p["spine"] for p in stepped["poses"] if "auto" in p and p.get("spine", {}).keys() == {"twistDegrees"}}
-    stepped = motion_speech.among(stepped, gestures)
+    stepped = motion_idle.hanging(motion_speech.among(stepped, gestures), frames)
     at = {row["frame"]: i for i, row in enumerate(stepped["poses"])}
     for gesture in written:
         # A landing and a hand key can share one frame. Measure only the part that was written.
@@ -1044,6 +1055,8 @@ def keyframe(job, args, progress, *, close=None):
     original, started = args, monotonic()
     feedback = []
     args, ways = chosen(args, feedback=feedback)
+    if base is None and any("delayedFrom" in row for row in ways or ()):
+        frames = length(args)
     stepped, notes, sourced = walked(args, base, frames)
     sk, ground = skeleton(77), stepped.get("groundMetres", 0.)
     progress("solving bodies, hands and contacts")
@@ -1118,6 +1131,8 @@ def keyframe(job, args, progress, *, close=None):
                   profile=motion_profile(values, sk, FPS), keys=keys)
     readout.pop("written", None)
     report.update(readout)
+    # First of all what the engine changed in the times that were written.
+    moved = [row["why"] for row in ways or () if "delayedFrom" in row]+list(args.get("waits", ()))
     if "between" in args and not keys.get("draft"):
         # A between-pose pass can replace the motion after assessment. Read only the delivered tracks.
         import motion_landings
@@ -1128,6 +1143,8 @@ def keyframe(job, args, progress, *, close=None):
         motion_findings.finished(report, args, stage, keys)
         if summary := motion_summary.measure(stage, keys, motion_landings.measure(stage), original["poses"]):
             report["measured"] = summary
+    if "measured" in report:
+        report["measured"] = [*moved, *report["measured"], *([keys["idle"]] if "idle" in keys else [])]
     if hands := hand_windows(stepped, keys["contacts"], values, sk):
         report["hands"] = hands
     inherited, things = things_of_base(args, clip, values, sk, job)
@@ -1418,7 +1435,19 @@ def solved(args, stepped, base, frames, sourced, sk, progress):
             and not any(args.get("layers", {}).get(k) for k in ("bracedSteps", "panelReach", "passageFit", "phrasing"))
             and not _grip_offsets(args)):
         arms = {}
-    args, stepped, result = _solved(args, stepped, base, frames, sourced, sk, progress, soft_arms=arms)
+    if "_idlePoses" in stepped and motion_alive.wanted(args):
+        # Keep the easing chosen for the working hand, feet and props.
+        # Otherwise moving the idle arm can move a contact on the other side.
+        import motion_keys_solve as solver
+        written = dict(stepped, poses=stepped["_idlePoses"])
+        for field in ("_idlePoses", "_idlePaths", "_idleFrom", "idleReport"):
+            del written[field]
+        args, written, _ = _solved(args, written, base, frames, sourced, sk, progress)
+        if "eased" in written:
+            stepped = dict(stepped, eased=written["eased"])
+        result = solver.solve(stepped, base, frames, sourced, soft_arms=arms)
+    else:
+        args, stepped, result = _solved(args, stepped, base, frames, sourced, sk, progress, soft_arms=arms)
     if arms:
         import motion_arm_clearance
         result = (motion_arm_clearance.finish(stepped, arms, sk, *result[:2]), *result[1:])
@@ -1584,6 +1613,10 @@ def drafted(args, tracks, sk, ways=None):
     rows = [row for row in args["poses"] if "auto" not in row]
     keys = dict(schema=SCHEMA_ID, draft=True, passed=False, rules=motion_rules.rule(), targets=[], contacts=[], reach=[], reviewFrames=sorted({row["frame"] for row in rows})[:24], warnings=[DRAFT])
     describe(keys, args, tracks, sk)
+    if (motion_rules.rule() >= 64 and ways and args.get("obstacles") and any(p.get("way") == "auto" for p in rows)
+            and any(p[h]["position"][1]-args.get("groundMetres", 0.) < .55*args.get("characterScale", 1.)
+                    for p in rows for h in ("leftHand", "rightHand") if "position" in p.get(h, {}) and p[h].get("space", "world") == "world")):
+        keys["warnings"] += motion_readback.warn([hit for hit in overlaps(args, tracks, sk) if hit["part"] == "head"])
     return dict(keys, ways=ways) if ways else keys
 
 
@@ -1602,6 +1635,8 @@ def assess(asked, args, notes, data, sk, base, sourced, detours, details=None, w
         keys["phrasing"] = args["phraseReport"]
     if "uprightReport" in args:
         keys["upright"] = args["uprightReport"]
+    if "idleReport" in args:
+        motion_idle.judge(keys, asked, args, tracks)
     if "bracedStepsReport" in args:
         keys["bracedSteps"] = args["bracedStepsReport"]
     if "panelReachReport" in args:
@@ -1989,6 +2024,9 @@ def read_back(keys, asked, args, notes, tracks, sk, base=None, *, selection=None
     if parts:
         keys["parts"] = parts
     warnings, told = notes+moved+let_go(asked, tracks, sk), keys["warnings"]
+    if motion_rules.rule() >= 64 and asked.get("objects"):
+        import motion_hand_arrival
+        warnings = motion_hand_arrival.check(keys, asked, tracks, sk, points)+warnings
     if "obstacles" in args:
         keys["clearance"] = overlaps(asked, tracks, sk)
         warnings, plain = corners(asked, tracks, sk, keys["clearance"], warnings)
@@ -2046,6 +2084,9 @@ def read_back(keys, asked, args, notes, tracks, sk, base=None, *, selection=None
         warnings = warnings+[f"frames {len(tracks['root_positions'])} leaves out the last {len(base[1])-len(tracks['root_positions'])} frames of base. "
                              "Leave frames out to keep the whole clip."]
     warnings = warnings+stalled(asked, tracks, sk)
+    if not any("relax" in line for line in warnings):
+        if hint := motion_idle.advice(args, tracks):
+            warnings.append(hint)
     if any("flights" in row for row in asked.get("objects", ())):
         n = len(tracks["root_positions"])
         keys["flights"], thrown = solver.motion_flight.told(asked, solver.tracks_of(asked, n, solver.carried_by(tracks, sk, size)))

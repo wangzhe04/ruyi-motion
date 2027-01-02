@@ -14,7 +14,7 @@ from runtime_payload import RUNTIME
 HERE = Path(__file__).resolve().parent
 # Modules that write sentences for the warnings of a result.
 SAID_IN = """compose compose_objects motion_asset motion_asset_blender motion_asset_mend motion_asset_rig motion_asset_unreal motion_carry motion_cast_check motion_cast_files motion_cast_join motion_cast_solve
-    motion_child motion_corner motion_drive motion_flight motion_hits motion_keys motion_keys_solve motion_on_clip motion_perform motion_picture motion_quality motion_readback motion_reminders motion_seat_approach motion_steps motion_timeline""".split()
+    motion_child motion_corner motion_drive motion_flight motion_hand_arrival motion_hits motion_idle motion_keys motion_keys_solve motion_on_clip motion_own_times motion_perform motion_picture motion_quality motion_readback motion_reminders motion_seat_approach motion_steps motion_timeline""".split()
 # Modules with lists of these names, too, and why none of their sentences needs a code of the table.
 NOT_SAID = dict(
     motion_inputs="admission receipts", plugin="admission receipts", motion_versions="what a version changed", motion_cast="touch receipts", motion_views="picture receipts",
@@ -29,7 +29,7 @@ NOT_SAID = dict(
 PIECES = """Who stands has the pelvis|Life added to what the take|Words that this take is speaking|the body does not walk through|the body is pushed with|the guards could not measure|Look at the source clips and at the joins|This clip does not travel. Its root stays|Read asset.json for|Check rig.ready and|Check the range of the source
     Move \0 at least \0 m towards|Move the \0Hand of|Set the feet of|Give them more room:|Look at it: kimodo_review| jobs/\0/view.json is there|\0 is missing. Write the key poses|Unknown field \0. Contacts|to carry on the same way round
     Its contact window \0 to|The poses \0 to \0 list|the \0 foot slides|lockFeet left it, because|It is in the clip itself, so|lockFeet could not turn|lockFeet=true turns a slide|pelvis \0 high at|Turn the knee the same way|Let the forearm turn, up|Turn the palm less far, or|Place the feet farther apart, let|Start the next weight shift|Raise the hand, or bend
-    Raise the pelvis, or bend|the weight is \0|the torso stays upright|a crouch at frame|in the crouch pelvis|the hands behind the hips|the knees are still bent|frame \0 with the pelvis|the body does not sink|The checks found nothing|NOT CHECKED for clipping
+    Bring the receiving hand to the grip|Put the hand on the grip before|Give points or a solid in|Idle \0. Use contacts to keep|\0 hand at \0 \0 followed the shoulder|\0 From where they were written|Raise the pelvis, or bend|the weight is \0|the torso stays upright|a crouch at frame|in the crouch pelvis|the hands behind the hips|the knees are still bent|frame \0 with the pelvis|the body does not sink|The checks found nothing|NOT CHECKED for clipping
     its trunk leans|a bone of its spine|its hips face|The rest pose of this file is no standing body: \0. Set restSource|No foot stands long enough|The feet were left as they are|This is the skeleton of the engine|This clip goes back to its own
     Estimated pose. Check a native motion instead.|No finger joints. Hand depth uses the wrist only.|Blue left   orange right
     The left ankle stays to the right of the right ankle|The left foot is mostly on the right side of the right one|Walk up facing the seat, turn there|Check the chair's yawDegrees. The approach starts
@@ -246,6 +246,13 @@ SAMPLES = [
       part="right-hand", object="driver's cup"),
     S("'sword' lies the other way round in the rightHand from frame 30 on: its tip leaves the fist at the little finger, so thumb points its other end. That is right for a reversed grip. If it is not meant, turn 'sword' around where it "
       "is taken, or take it with space 'sword' and thumb = its points.", "other_way_round", part="right-hand", object="sword"),
+    S("At frame 21 'drawer' has moved 0.0331 m without the right hand. The hand is 0.168 m away. Reach the handle before it starts moving, or delay the opening keys.", "moves_without_hand", .0331, "m",
+      part="right-hand", object="drawer", away=.168),
+    S("No hand is assigned to 'door'. At frame 12 the nearest palm (left-hand) is 0.640 m from the part. Add a hand contact or set mechanism.powered if it moves on its own.", "no_hand_assigned", .64, "m",
+      part="left-hand", object="door"),
+    S("The left hand was taken for idle at frame 40 and hangs 0.22 m from its place. Write fingers or a contact for it. The take fails for it.", "hand_taken_for_idle", .22, "m", part="left-hand"),
+    S('The left elbow stands above the shoulder at frame 30. If the placement is optional, use "leftHand":{"relax":true} to let the arm hang.', "elbow_above_shoulder", part="left-elbow"),
+    S("'drawer' waits from frame 10 to frame 18 for the right hand.", "part_waits", part="right-hand", object="drawer"),
     S("'ball' jumps when it is let go: its hold ends at frame 30 and its next key is at frame 31, 0.40 m away. Give that key a later frame, or a position nearer to where the leftHand lets it go, [0.0, 1.0, 0.0].", "jumps_when_let_go", .4,
       "m", object="ball"),
     S("'cup' is let go at frame 30 while the leftHand still moves 0.6 m/s, so it stays in the air at [0.0, 1.0, 0.0]. Keep the hand there for a pose with ease hold, end the hold in it, and move the hand away after that. If it is thrown, "
