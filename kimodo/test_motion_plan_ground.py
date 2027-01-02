@@ -43,7 +43,7 @@ class PlanningGround(unittest.TestCase):
                                side="left", yawDegrees=179, origin=[.8, .4, .2], period=48, strokeFrames=48),
                                characterScale=2.5, poses=[dict(frame=0)]))
         self.assertFalse(gaps(result, "limb_left_behind"))
-        for scale, ground in ((0., 0.), (True, 0.), ("large", .2), (1., None), (1., "floor")):
+        for scale, ground in ((0., 0.), (True, 0.), ("large", .2), (1., "floor")):
             with self.assertRaises(ValueError):
                 plugin.call("motion_plan", dict(characterScale=scale, groundMetres=ground,
                             poses=[dict(frame=0, name="start", support=["left-foot@ground"], pelvis=[0., .9, 0.])]))

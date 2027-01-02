@@ -854,8 +854,9 @@ def plan(args, models=True):
                 at = f" (frame {pose['frame']})" if "frame" in pose else ""
                 missing.append(f"poses[{i}].{key}{at}")
     if missing:
-        raise ValueError(f'{missing[0]} is missing, so give each manual pose a frame and what carries its weight, '
-                         'for example "support":["left-foot@ground","right-foot@ground"] when standing.')
+        more = f" and {len(missing)-1} more are" if len(missing) > 1 else " is"
+        raise ValueError(f"{missing[0]}{more} missing, so give each manual pose a frame and what carries its weight, "
+                         'for example "support":["left-foot@ground","right-foot@ground"] when standing, with "pelvis@seat" when seated, [] only in flight.')
     args = dict(args, poses=given)
     poses = [_plain(p) for p in _placed(args)]
     args = dict(args, poses=poses)

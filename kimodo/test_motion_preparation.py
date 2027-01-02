@@ -12,7 +12,11 @@ from test_motion_keys import older_legs
 from test_motion_steps import pose
 
 
-def solve(poses, **more):
+def solve(poses, *, now=False, **more):
+    """These takes are held against rules 5 to the last bit, up to rules 63. Since 64 a walk starts, swings and stops as recorded people do: now=True."""
+    if not now and rules.rule() > 63:
+        with rules.by(63):
+            return solve(poses, **more)
     args = dict(poses=poses, **more)
     n, sk = keys.length(args), solver.skeleton(77)
     stepped, notes, sourced = keys.walked(args, None, n)
@@ -54,6 +58,22 @@ class PreparationTests(unittest.TestCase):
                 self.assertEqual(before["passed"], side == "right")
                 if before["passed"]:
                     np.testing.assert_array_equal(tracks["local_rot_mats"], old["local_rot_mats"])
+
+    def test_the_hand_is_there_in_time_on_the_walk_of_today(self):
+        goal = [-.24, 1.36, 2.05]
+        for at in (63, 70, 80, 120):
+            with self.subTest(at=at):
+                poses = [pose(0, move="walk"), pose(60, z=1.6), pose(at, z=1.6, rightHand=dict(position=goal)), pose(at+12, z=1.6)]
+                tracks, report, _, _ = solve(poses, now=True)
+                self.assertTrue(report["passed"], report["warnings"])
+                hand = solver.points(tracks, solver.skeleton(77), "right-hand")
+                self.assertLess(np.linalg.norm(hand[at]-goal), .005)
+                self.assertLess((np.linalg.norm(np.diff(hand, axis=0), axis=1)*solver.FPS).max(), 5.)
+        # A hold at the stop, a low place after the last step and a foot that is planted early do not fail it either.
+        for poses, more in (([pose(0, move="walk"), pose(60, z=1.6, ease="hold"), pose(85, z=1.6, rightHand=dict(position=[-.24, 1.36, 2.05]))], {}),
+                            ([pose(0, move="walk", steps=4), pose(60, z=1.6), pose(90, z=1.6)], dict(contacts=[dict(joint="left-foot", startFrame=55, endFrame=91)]))):
+            _, report, _, _ = solve(poses, now=True, **more)
+            self.assertTrue(report["passed"], report["warnings"])
 
     def test_the_walk_leaves_time_for_the_button(self):
         goal = [-.24, 1.36, 2.05]

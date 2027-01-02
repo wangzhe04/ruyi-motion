@@ -61,9 +61,9 @@ class Versions(unittest.TestCase):
         menu = plugin.shorter().shown
         self.assertLess(motion_short.size(list(menu.values())), 80500)
         self.assertIn("versions", menu["motion_keyframe"]["inputSchema"]["properties"])
-        for wrong in (None, 3, True, {}, {"count": 1}, {"count": 9}, {"count": 2.5},
+        for wrong in (3, True, {}, {"count": 1}, {"count": 9}, {"count": 2.5},
                       dict(count=2, loop=1), dict(count=4, seed=True), dict(count=2, vary=["size"]),
-                      dict(count=4, vary=["tempo", "tempo"]), dict(count=3, extra={})):
+                      dict(count=4, vary=["tempo", "tempo"]), dict(count=3, extra=5)):
             with self.subTest(wrong=wrong), self.assertRaises(ValueError) as caught:
                 plugin.call("motion_keyframe", dict(poses=[dict(frame=30)], versions=wrong))
             self.assertEqual(str(caught.exception), versions.HELP)

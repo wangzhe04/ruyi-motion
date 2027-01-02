@@ -154,7 +154,7 @@ def read(name, args, shapes, extra, said):
             if child and field != "expectedSources":
                 v = visit(v, child, here, key)
                 # Empty support means flight. Empty option objects can explicitly start a check.
-                empty = v == {} and (key in (*HANDS, "pelvis", "spine", "head", "shoulders", "taskChecks", "pose")
+                empty = v == {} and key != "versions" and (key in (*HANDS, "pelvis", "spine", "head", "shoulders", "taskChecks", "pose")
                                      or any(r.get("required") or r.get("minProperties") for r in child)
                                      or not any("object" in str(r.get("type", ())) or "anyOf" in r for r in child))
                 if key in props and key not in required and (v is None or v == [] and key != "support" or empty):
