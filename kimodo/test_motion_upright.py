@@ -171,6 +171,21 @@ class UprightTests(KeyTests):
         self.assertLess(tracks["root_positions"][10, 1], 1.0011)
         self.assertTrue(motion_keys.verify(before, args, old)["passed"])
 
+    def test_the_middle_of_a_walk_is_as_written(self):
+        """What the stands have gained goes in the first third of a second and comes back in the last. Also where only one end stands upright."""
+        for low in (.985, .96):
+            args = dict(frames=101, poses=[dict(frame=0, pelvis=dict(position=[0, .985, 0])), dict(frame=20, move="walk", pelvis=dict(position=[0, .985, 0])),
+                                           dict(frame=80, pelvis=dict(position=[0, low, 1.6])), dict(frame=100, pelvis=dict(position=[0, low, 1.6]))])
+            result, _, tracks = self.author(**args, layers=dict(alive=0))
+            _, _, own = self.author(**args, layers=dict(alive=0, upright=False))
+            height, plain = tracks["root_positions"][:, 1], own["root_positions"][:, 1]
+            self.assertGreater(height[20], .999)
+            self.assertLess(np.abs(height-plain)[32:69].max(), 2e-4)
+            self.assertLess(np.abs(np.diff(height, 2)).max(), .004)
+            if low == .985:
+                # Counted from where it stands.
+                self.assertAlmostEqual(result["keys"]["pelvisLoweredMetres"], 1.008-height[20:81].min(), delta=.004)
+
     def test_a_walk_that_ends_in_a_turn_does_not_bob(self):
         """Where the planner splits the way into a walk and a turn, its pose between them keeps the height that was written."""
         for a, b, heights in ((180, 0, [1., 1., 1.008]), (0, 90, [1.008, 1., 1.])):

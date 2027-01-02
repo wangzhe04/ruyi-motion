@@ -155,7 +155,8 @@ class _Path:
         import numpy as np
         self.frames = np.array([p["frame"] for p in rows])
         self.at, self.yaw = np.array([p["pelvis"]["position"] for p in rows], float), np.array(yaws, float)
-        self.lifted = [p.get("lifted", 0.) for p in rows]
+        # How high the pelvis was written, without what the engine has added for who stands upright.
+        self.written = self.at[:, 1]-[p.get("lifted", 0.) for p in rows]
         way = np.diff(self.at[:, [0, 2]], axis=0)
         self.far, self.turned = np.hypot(*way.T), np.abs(np.diff(self.yaw))
         self.distance = float(self.far.sum())
@@ -203,6 +204,7 @@ class _Path:
         node = node/node[-1]
         if len(node) == 2:
             self.where, self.faces = (lambda q: self.at[0]+q*(self.at[1]-self.at[0])), self._facing(n)
+            self.height = lambda q: self.written[0]+q*(self.written[1]-self.written[0])
             self.mark, self.longest = (lambda share: share), self.distance/n
         else:
             # The body rounds its corners, so the feet follow the curve and not the corner points.
@@ -217,7 +219,9 @@ class _Path:
                     return local(q) @ self.axes.T+origin
             else:
                 where = PchipInterpolator(node, self.at)
+            height = PchipInterpolator(node, self.written)
             self.where, self.faces = (lambda q: where(min(1., q))), (lambda q: float(faces(min(1., q))))
+            self.height = lambda q: float(height(min(1., q)))
             # Progress does not run evenly along the curve. The steps do, so each takes the same share of the real way.
             q = np.linspace(0., 1., 40*len(node)+1)
             far = np.hypot(*np.diff(where(q)[:, [0, 2]], axis=0).T)
@@ -607,11 +611,13 @@ def _tracks(scene, path, where, stances, swings, closing):
     sway, sweep, low, high = _rhythm(path, swings, end, closing)
     side = np.radians(yaw)
     full, spare = (LEG*sum(float(np.linalg.norm(scene.rest[j])) for j in LEGS["left"]["leg"][1:]))**2, 0.
-    if any(path.lifted):
+    gone = 0.                                        # metres that the walk takes back of what stands added
+    if np.any(path.written != path.at[:, 1]):
         # Who stands upright has straighter legs than who walks. What the height of the stand has added goes as the walk begins, and comes back where it ends.
         t = np.arange(count)
-        stands, spare = ease(1.-np.minimum(t, end-t)/STANDS), np.interp(t+first, path.frames, path.lifted)
-        where, spare = np.stack((where[:, 0], where[:, 1]-spare*(1.-stands), where[:, 2]), axis=1), spare*stands
+        stands, added = ease(1.-np.minimum(t, end-t)/STANDS), where[:, 1]-[path.height(q) for q in path.q]
+        spare, gone = added*stands, added*(1.-stands)
+        where = np.stack((where[:, 0], where[:, 1]-gone, where[:, 2]), axis=1)
         full = full*(1.+(STRAIGHT/LEG-1.)*stands)**2
     p = np.stack((where[:, 0]+sway*np.cos(side), where[:, 1], where[:, 2]-sway*np.sin(side)), axis=1)
     turned = body(yaw+sweep, *scene.goal[first:first+count, 1:].T)
@@ -653,7 +659,7 @@ def _tracks(scene, path, where, stances, swings, closing):
     drop = _bob(asked, low, high, end)
     lowered = np.minimum(drop, MAX_DROP+spare)
     p[:, 1] -= lowered
-    return dict(pelvis=p, heading=yaw+sweep, feet=feet, twist=-1.7*sweep, lowered=lowered, deepest=float((drop-spare).max()))
+    return dict(pelvis=p, heading=yaw+sweep, feet=feet, twist=-1.7*sweep, lowered=lowered+gone, deepest=float((drop-spare).max()))
 
 
 def _rhythm(path, swings, end, closing):
