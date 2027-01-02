@@ -68,8 +68,9 @@ class UpgradeTests(unittest.TestCase):
         original = [(self.job / name).read_bytes() for name in ("status.json", "delivery.json")]
         with patch.object(self.engine.subprocess, "Popen", side_effect=AssertionError("unexpected rerun")):
             replay = call("kimodo_generate", dict(self.args, idempotencyKey=self.key))
-            self.assertEqual(replay, self.original)
-            self.assertEqual(call("kimodo_generate", dict(self.args, idempotencyKey=self.key, wait=1)), self.original)
+            short = dict(self.original, shortId=self.identity[:6])
+            self.assertEqual(replay, short)
+            self.assertEqual(call("kimodo_generate", dict(self.args, idempotencyKey=self.key, wait=1)), short)
             self.assertNotIn("metrics", replay["rlink"]["artifacts"][0])
             self.assertNotIn("sourceSha256", replay["rlink"]["artifacts"][1])
             self.assertEqual(link.source_fidelity(self.engine.HOME, self.name, self.digest), "generated")
