@@ -27,7 +27,8 @@ class StepTests(unittest.TestCase):
 
     def test_walk_alternates_and_arrives_under_the_body(self):
         args, notes = go(pose(0, move="walk"), pose(90, z=2.6))
-        self.assertEqual(notes, [])
+        self.assertEqual(len(notes), 1)
+        self.assertIn("4.4 seconds", notes[0])
         lifted = [p["support"][0] for p in args["poses"] if len(p.get("support", ())) == 1]
         self.assertGreaterEqual(len(lifted), 4)
         self.assertTrue(all(a != b for a, b in zip(lifted, lifted[1:])), lifted)
@@ -46,7 +47,12 @@ class StepTests(unittest.TestCase):
                     self.assertEqual(len(go(pose(0, move="walk", steps=3), pose(100, z=2.))[0]["gait"][0]["falls"]), 4)
                     continue
                 args, notes = go(pose(0, move="walk", steps=wanted), pose(100, z=2., support=end))
-                self.assertEqual((len(args["gait"][0]["falls"]), notes), (wanted, []))
+                self.assertEqual(len(args["gait"][0]["falls"]), wanted)
+                if end == BOTH and wanted >= 6:
+                    self.assertEqual(len(notes), 1)
+                    self.assertIn("3.6 seconds", notes[0])
+                else:
+                    self.assertEqual(notes, [])
                 self.assertTrue(all("steps" not in p for p in args["poses"]))
         turned = go(pose(0, move="turn", steps=4), pose(60, yaw=90))[0]
         self.assertEqual(len(turned["gait"][0]["falls"]), 4)
@@ -140,7 +146,8 @@ class ForwardWalkTests(unittest.TestCase):
         self.assertTrue(.12 < height.max() < .17)
         t = np.interp(.8, (foot[:, 2]-foot[0, 2])/np.ptp(foot[:, 2]), np.arange(len(foot)))
         self.assertTrue(3 < end-start-3-t < 5.5)
-        self.assertLess(np.interp(t, np.arange(len(foot)), height), .04)
+        self.assertTrue(.03 < np.interp(t, np.arange(len(foot)), height) < .05)
+        self.assertTrue(.015 < height[-5] < .035)
 
     def test_weight_moves_before_the_first_foot_leaves(self):
         side, end = self.falls[0]
@@ -180,9 +187,80 @@ class ForwardWalkTests(unittest.TestCase):
         self.assertGreater(abs(spine.get("twistDegrees", 0.)), 4.)
         self.assertEqual((spine["leanDegrees"], spine["sideDegrees"]), (8., 3.))
 
-    def test_zero_twist_is_a_direction_too(self):
-        args, _ = go(pose(0, move="walk", spine=dict(twistDegrees=0.)), pose(155, z=4.))
-        self.assertFalse(any(p.get("spine", {}).get("twistDegrees") for p in args["poses"]))
+    def test_turn_is_local_to_one_walk_and_joins_both_written_ends(self):
+        rows = [pose(0, move="walk", spine=dict(twistDegrees=0.)),
+                pose(155, z=4., spine=dict(twistDegrees=21.)),
+                pose(185, z=4., move="walk"), pose(250, z=6., move="walk", spine=dict(twistDegrees=0.)),
+                pose(340, z=8.)]
+        args, _ = go(*rows)
+        turns = {p["frame"]: p["spine"]["twistDegrees"] for p in args["poses"] if "twistDegrees" in p.get("spine", {})}
+        self.assertEqual((turns[0], turns[155]), (0., 21.))
+        self.assertGreater(abs(turns[args["gait"][0]["falls"][-2][1]]), 4.)
+        self.assertFalse(any(v for f, v in turns.items() if f > 185))
+        rows[3]["auto"] = True
+        self.assertTrue(any(p.get("spine", {}).get("twistDegrees") for p in go(*rows)[0]["poses"] if p["frame"] > 185))
+
+    def test_written_hand_has_room_to_take_over_from_swing(self):
+        import motion_keys
+        f = self.falls[2][1]+7
+        hand = dict(position=[.35, .2, .4], space="pelvis")
+        args = dict(poses=[pose(0, move="walk"), dict(frame=f, leftHand=hand), pose(155, z=4.)])
+        rows = motion_keys.walked(args, None, 156)[0]["poses"]
+        self.assertEqual(next(p["leftHand"] for p in rows if p["frame"] == f), hand)
+        swings = [p["frame"] for p in rows if p.get("leftHand", {}).get("swings")]
+        self.assertTrue(swings)
+        self.assertGreaterEqual(min(abs(t-f) for t in swings), 8)
+
+    def test_trunk_fill_does_not_claim_a_neutral_turn(self):
+        import motion_keys
+        rows = [pose(0, move="walk"), dict(frame=64, spine=dict(twistDegrees=0., leanDegrees=6.)), pose(155, z=4.)]
+        for written in ([], [64]):
+            args = dict(poses=rows, _writtenTwists=written)
+            poses = motion_keys.walked(args, None, 156)[0]["poses"]
+            self.assertEqual(any(p.get("spine", {}).get("twistDegrees") for p in poses), not written)
+
+    def test_cruise_and_ramps_share_the_written_time(self):
+        gait = go(pose(0, move="walk"), pose(210, z=5.))[0]["gait"][0]
+        v = np.diff(np.array(gait["pelvis"])[:, 2])*30
+        self.assertLess(v.max(), 1.6)
+        self.assertGreaterEqual(min(np.diff([f for _, f in gait["falls"][:-1]])), 14)
+        for speed, least in ((v, 25), (v[::-1], 32)):
+            top = np.quantile(speed, .8)
+            self.assertGreaterEqual(np.argmax(speed > .85*top)-np.argmax(speed > .15*top), least)
+        quick, notes = go(pose(0, move="walk"), pose(75, z=2.6))
+        self.assertEqual(quick["gait"][0]["endFrame"], 75)
+        self.assertEqual(len(notes), 1)
+        self.assertRegex(notes[0], r"\d+\.\d seconds")
+
+    def test_speed_peaks_early_and_dips_after_midstep(self):
+        (_, a), (_, b) = self.falls[2:4]
+        speed = np.diff(self.p[a:b+1, 2])
+        self.assertTrue(.06 < (np.argmax(speed)+.5)/len(speed) < .23)
+        self.assertTrue(.50 < (np.argmin(speed)+.5)/len(speed) < .72)
+
+    def test_ramps_leave_waypoint_times_alone(self):
+        for yaw in (0., 8.):
+            args, _ = go(pose(0, move="walk"), pose(35, z=.935, yaw=yaw, move="walk"), pose(61, z=1.495))
+            self.assertAlmostEqual(args["gait"][0]["pelvis"][35][2], .935, delta=.005)
+
+    def test_solved_knee_gives_then_extends_without_moving_the_foot(self):
+        import motion_keys
+        import motion_keys_solve as solver
+        args = dict(poses=[pose(0, move="walk"), pose(155, z=4.)], layers=dict(alive=0))
+        planned, _, source = motion_keys.walked(args, None, 156)
+        sk = solver.skeleton(77)
+        r, p = motion_keys.solved(args, planned, None, 156, source, sk, lambda *a: None)[2][:2]
+        _, xyz = solver.forward(r, p, sk, solver.offsets_of(sk))
+        (side, a), (_, b) = planned["gait"][0]["falls"][2:4]
+        hip, knee, ankle = solver.SIDES[side]["leg"]
+        u, v = xyz[:, knee]-xyz[:, hip], xyz[:, ankle]-xyz[:, knee]
+        bend = np.degrees(np.arccos((u*v).sum(1)/np.linalg.norm(u, axis=1)/np.linalg.norm(v, axis=1)))
+        self.assertTrue(2 <= bend[a] < 10, bend[a])
+        self.assertTrue(10 < bend[a+2] < 20, bend[a+2])
+        self.assertLess(bend[(a+b)//2], 12)
+        self.assertLess(np.abs(np.diff(bend[a-2:a+4])).max(), 10)
+        flat = np.array(planned["gait"][0]["feet"][side])[a:b, 4] == 0.
+        self.assertLess(np.ptp(xyz[a:b, ankle][flat], axis=0).max(), .0005)
 
     def test_landings_keep_their_places_and_old_rules_keep_their_clock(self):
         with rules.by(63):

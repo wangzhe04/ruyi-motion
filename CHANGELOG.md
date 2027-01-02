@@ -1,6 +1,6 @@
 # 如意动作引擎 2.5.0 预览 1
 
-- 普通前行先移重心再迈步，第一步抬得低，脚跟落下前就伸开小腿。骨盆随步子起伏变速，时间够时最后一步留出收稳的时间。
+- 普通前行按给定的时间起步、收步。第一步抬得低，途中先提脚跟，落地时膝盖伸展，承重时稍屈。骨盆在脚跟落地后不久前移最快。胸口随每段路单独转动，最后一步转到写好的角度。摆臂提前让位给手的目标。
 - 动作做完先说查了什么、没查什么：身子没毛病，是不是要的那件事请对着请求看。下面几行是量出来的：去了哪、躯干弯了多少（没写的注明是引擎定的）、坐多高陷多深、首尾差几厘米、手碰了什么、东西停在哪。任务 ID 写前六位就行。
 - `motion_keyframe.versions` 一次做 2 到 8 版，分别求解、检查，按需循环，合看一张图，另可导出多片段 GLB。
 - 循环先报首尾差和脚的横漂，成片提醒软物下陷和空手抬肘。场景一并列出问题，能确定的输入修正和看片选帧都会说明。
@@ -40,7 +40,7 @@
 
 # Ruyi Motion Engine 2.5.0 Preview 1
 
-- Forward walks shift weight before a low first step and extend the leg as the heel comes down. The hips rise and change speed with each stride, with time to settle when the schedule allows.
+- Forward walks adapt the start and stop to the available time. After a low first step the heel lifts first, the knee extends for landing and gives under load, and the hips move fastest just after heel strike. Each walk blends into its own arrival twist. Arm swing eases off before a hand target.
 - A finished take says what was checked and what was not: the body is sound, and whether it is the movement you asked for is yours to compare. Measured lines follow: where the person went, how far the back is bent (and that the engine chose it where you wrote nothing), the height and depth of a seat, the gap between the first and the last pose, what the hands touched and where things ended. The first six digits of a job ID are enough.
 - `motion_keyframe.versions` makes 2–8 individually solved and checked takes with optional loops, one comparison sheet and optional multi-clip GLB export.
 - Loop verdicts report end gaps and sideways foot drift. Finished takes flag sinking into soft objects and raised idle elbows. Scene faults appear together, and tools explain input and review frame adjustments.

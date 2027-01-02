@@ -900,6 +900,12 @@ def walked(args, base, frames, *, loaded=None):
     """The request in reference size with its footsteps, the notes on them, and the poses it takes from clips."""
     import motion_keys_solve as solver
     args = fit(args)
+    if motion_rules.rule() >= 64 and "_writtenTwists" in args:
+        # The trunk pass fills in all three angles, even a neutral turn.
+        args = dict(args, poses=[
+            dict(p, spine={k: v for k, v in p["spine"].items() if k != "twistDegrees"})
+            if p.get("spine", {}).get("twistDegrees") == 0 and p["frame"] not in args["_writtenTwists"] else p
+            for p in args["poses"]])
     own, gestures = motion_speech.aside(args["poses"])
     wrote = dict(args, poses=own) if gestures else args
     args = upright(wrote)
@@ -924,15 +930,18 @@ def walked(args, base, frames, *, loaded=None):
             pivot = dict(pivot, pose=dict(pivot["pose"], pelvis=dict(pivot["pose"]["pelvis"], position=[x, high, z])))
         wrote = motion_steps.pivoted(wrote, pivot)
         args = upright(wrote)
+    turns = {}
     if motion_rules.rule() >= 64 and gestures:
-        # A lean on the frame of a footfall leaves the walking twist intact.
+        # Merge after among(), so a generated twist cannot be mistaken for
+        # an authored one and cancel the other turns of this walk.
         turns = {p["frame"]: p["spine"] for p in stepped["poses"] if "auto" in p and p.get("spine", {}).keys() == {"twistDegrees"}}
-        gestures = [dict(p, spine={**turns[p["frame"]], **p["spine"]}) if "spine" in p and p["frame"] in turns else p for p in gestures]
     stepped = motion_speech.among(stepped, gestures)
     at = {row["frame"]: i for i, row in enumerate(stepped["poses"])}
     for gesture in written:
         # A landing and a hand key can share one frame. Measure only the part that was written.
         row = stepped["poses"][at[gesture["frame"]]]
+        if "spine" in gesture and row["frame"] in turns:
+            row["spine"] = {**turns[row["frame"]], **gesture["spine"]}
         if "auto" in row:
             row["gesture"] = gesture
     return stepped, notes, {at[args["poses"][i]["frame"]]: pose for i, pose in sourced.items()}
@@ -1089,6 +1098,8 @@ def keyframe(job, args, progress, *, close=None):
     drawing = []
     if args.get("between") and not args.get("draft"):
         import motion_between
+        if motion_rules.rule() >= 64 and any(p.get("move") == "walk" for p in args["poses"]):
+            args = dict(args, _writtenTwists=[p["frame"] for p in original["poses"] if "twistDegrees" in p.get("spine", {})])
         motion, values, keys, drawing = motion_between.perform(
             job, original, args, stepped, notes, sourced, detours, ways, motion, values, keys, details, contacts, sk, ground, progress, asked, feedback)
     if feedback:
@@ -1437,6 +1448,10 @@ def solved(args, stepped, base, frames, sourced, sk, progress):
     if motion_rules.rule() >= 54 and args.get("layers", {}).get("lapFit"):
         import motion_lap_fit
         args, stepped, result = motion_lap_fit.select(args, stepped, base, frames, sourced, sk, result, progress)
+    if motion_rules.rule() >= 64 and base is None:
+        for gait in stepped.get("gait", ()):
+            if gait.get("walking"):
+                motion_steps.extend(gait, *result[:2], sk)
     return args, stepped, result
 
 
