@@ -64,6 +64,9 @@ def wait(args):
         start, at, end = first["frame"], hold["startFrame"], last["frame"]
         if not (0 < at-start <= 8 and at+2 <= end < hold["endFrame"] and first.keys() == last.keys()):
             continue
+        if any(a["frame"] < end and b["frame"] > start and any(a.get(k) != b.get(k) for k in ("position", "degrees"))
+               for other in args["objects"] if "mechanism" not in other for a, b in zip(other.get("keys", ()), other.get("keys", ())[1:])):
+            continue                                            # What lies in the drawer was written to move along with it.
         hand = HANDS[hold["joint"]]
         if not any(p["frame"] == at and p.get(hand, {}).get("space") == name and "position" in p[hand] for p in args["poses"]):
             continue

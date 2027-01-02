@@ -176,6 +176,14 @@ class Arrival(KeyTests):
         with motion_rules.by(63):
             self.assertEqual(motion_keys.chosen(drawer())[0]["objects"], drawer()["objects"])
 
+    def test_a_drawer_does_not_leave_its_contents_behind(self):
+        args = drawer(18)
+        args["objects"].append(dict(name="socks", origin=[-.2, .95, .6], keys=[dict(frame=10, position=[-.2, .95, .6]), dict(frame=40, position=[-.2, .95, .37])]))
+        self.assertEqual(motion_keys.chosen(args)[0]["objects"], args["objects"])
+        # Something that moves at another time is no part of it.
+        args["objects"][1]["keys"] = [dict(frame=40, position=[-.2, .95, .6]), dict(frame=41, position=[-.2, .9, .6])]
+        self.assertIn("waits", motion_keys.chosen(args)[0])
+
     def test_motion_before_arrival_fails_unless_powered(self):
         args = drawer(29)
         for powered in (False, True):
