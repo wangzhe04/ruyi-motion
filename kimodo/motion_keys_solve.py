@@ -2009,6 +2009,9 @@ class Solver:
             if not room or not left or not self.spare_ankles(plans, room, left == 1):
                 break
         self.heels_told()
+        if motion_rules.rule() >= 64 and not self.based:
+            import motion_ground
+            motion_ground.kneel(self, plans)
         for side, (point, turned, swivel, grip, pitch) in plans.items():
             hip, knee, ankle = SIDES[side]["leg"]
             active = (grip > 1e-9) | self.moved if self.based else np.ones(self.n, bool)
@@ -3180,6 +3183,9 @@ class Solver:
                     self.surfaced.pop(side+"-hand", None)
                 self.objects = self.before_taking(side)
                 self.reach_out(side, SIDES[side])
+                if not self.seen and hasattr(self, "reaching_down"):
+                    import motion_ground
+                    motion_ground.touch(self, side)
                 news |= self.settle(side, bool(k) or not again)
                 ready.add(side)
                 self.hold(ready)
@@ -3425,7 +3431,8 @@ class Solver:
                 there = points(self.seen, self.sk, side+"-hand")
                 self.astray[side+"-hand"] = track[0]-there
                 miss = np.linalg.norm(there-track[0], axis=1)
-                if (self.on_body(keys, free, side) > 0).any() and miss[active].max() > 1e-4:
+                floor = motion_rules.rule() >= 64 and any(side+"-hand@ground" in p.get("support", ()) for p in self.args["poses"])
+                if (floor or (self.on_body(keys, free, side) > 0).any()) and active.any() and miss[active].max() > 1e-4:
                     # Solving the request again tells where the skin kept the hand out.
                     self.surfaced[side+"-hand"] = moved = self.solved_again().surfaced.get(side+"-hand", np.zeros((self.n, 3)))
                     self.astray[side+"-hand"] += moved
@@ -3890,12 +3897,21 @@ class Solver:
         # Feet only need the pelvis. They may lower it, so the chest and arms come later.
         self.legs_before_chest()
         self.torso()
+        if motion_rules.rule() >= 64 and not self.based:
+            import motion_ground
+            motion_ground.seated(self)
         self.arms()
         self.watch()
+        if motion_rules.rule() >= 64 and not self.based and not self.seen:
+            motion_ground.rest(self)
         return self.r, self.p
 
     def contacts(self):
-        return [dict(c, anchor=np.asarray(c["anchor"]).round(9).tolist()) for c in self.holds]
+        rows = [dict(c, anchor=np.asarray(c["anchor"]).round(9).tolist()) for c in self.holds]
+        if motion_rules.rule() >= 64 and self.surfaced:
+            import motion_ground
+            return motion_ground.anchors(self, rows)
+        return rows
 
     def legs_before_chest(self):
         self.chest = chain(self.r[:, 0], self.p, self.r, (1, 2, 3), self.rest)

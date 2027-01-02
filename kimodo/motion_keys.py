@@ -115,8 +115,8 @@ POSE = _object(
     frame=dict(FRAME, description="When, at 30 fps. Or beat, count or word instead."),
     name=dict(type="string", minLength=1, maxLength=160, description="What this pose shows. Echoed in the report."), **motion_timeline.PLACE,
     **{k: dict(type="string", maxLength=400, description="Belongs to motion_plan. Ignored here.") for k in ("role", "purpose")},
-    support=dict(type="array", maxItems=5, uniqueItems=True, items=dict(
-        type="string", pattern="^(left-foot|right-foot|left-hand|right-hand|pelvis)(@[^@]{1,40})?$"),
+    support=dict(type="array", maxItems=9, uniqueItems=True, items=dict(
+        type="string", pattern="^((left-foot|right-foot|left-hand|right-hand|pelvis)(@[^@]{1,40})?|(left|right)-(knee|elbow)@ground)$"),
         description="Parts that carry weight here, e.g. left-foot@ground, pelvis@seat. [] in the air. A part that two "
                     "consecutive poses list with the same place does not slide between them, if their positions agree too. contacts go first."),
     move=dict(type="string", enum=["walk", "turn", "run", "jump", "slide", "fall", "ride"],
@@ -408,7 +408,7 @@ def implied(args):
             continue
         for part, place in shared(poses, i).items():
             foot = part.endswith("foot")
-            if part == "pelvis" or any(c["joint"] == part and c["startFrame"] <= b and a < c["endFrame"]
+            if part not in LIMBS.values() or any(c["joint"] == part and c["startFrame"] <= b and a < c["endFrame"]
                                        for c in args.get("contacts", ())):
                 continue
             if not foot or not any(f["startFrame"] < b and a < f["endFrame"] for f in args.get("ballistic", ())):
@@ -1164,7 +1164,7 @@ def keyframe(job, args, progress, *, close=None):
             report["measured"] = summary
     if "measured" in report:
         import motion_ways
-        report["measured"] = [*moved, *motion_ways.with_trunk(report["measured"], ways), *([keys["idle"]] if "idle" in keys else [])]
+        report["measured"] = [*moved, *keys.get("supportNotes", ()), *motion_ways.with_trunk(report["measured"], ways), *([keys["idle"]] if "idle" in keys else [])]
     if hands := hand_windows(stepped, keys["contacts"], values, sk):
         report["hands"] = hands
     inherited, things = things_of_base(args, clip, values, sk, job)
@@ -2039,6 +2039,9 @@ def read_back(keys, asked, args, notes, tracks, sk, base=None, *, selection=None
     import motion_keys_solve as solver
     size = asked.get("characterScale", 1.)
     points = describe(keys, asked, tracks, sk)
+    if motion_rules.rule() >= 64:
+        import motion_ground
+        motion_ground.describe(keys, asked, tracks, sk, points)
     keys["steps"] = [dict(foot=side, frame=frame) for side, frame in motion_steps.landings(args)]
     parts, moved = moving_parts(asked, tracks, sk, keys["contacts"])
     if parts:

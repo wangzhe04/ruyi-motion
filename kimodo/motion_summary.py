@@ -91,7 +91,7 @@ def back(stage, written):
            f"You left the trunk to me: the back is {text}{knees} {frames}.")
 
 
-def seats(stage):
+def seats(stage, keys=None):
     """How high somebody sits and how deep the skin is in the seat."""
     import numpy as np
     import motion_skin
@@ -102,6 +102,9 @@ def seats(stage):
             if part == "pelvis" and place:
                 known.setdefault(place, []).append((pose["frame"], min(stage.n, after["frame"] if after else stage.n)))
     for place, spans in known.items():
+        if keys and keys.get("rules", 0) >= 64 and keys.get("body") and not any(
+                "sits on "+place in line["body"] for line in keys["body"]):
+            continue
         data = motion_skin.body()
         under = np.isin(data["owner"], [data["names"].index(name) for name in ("Hips", "LeftLeg", "RightLeg")])
         deep, top = 0., None
@@ -258,7 +261,7 @@ def measure(stage, keys, measured, written=None):
     yaw = math.atan2(front[0], front[2]) if abs(front[1]) <= .8 else math.atan2(-left[2], left[0])
     feet = [e["foot"] for e in measured.events if e["focus"] in ("travel", "level", "turn", "adjust")] if measured else []
     return describe(keys, FPS, stage.root[0], stage.root[-1], math.degrees(yaw), feet, list(objects(stage)),
-                    [*back(stage, written), *seats(stage), *returned(stage, written)], [*free(stage, keys)])
+                    [*back(stage, written), *seats(stage, keys), *returned(stage, written)], [*free(stage, keys)])
 
 
 def answer(status, jobs, view=None):
@@ -278,6 +281,12 @@ def answer(status, jobs, view=None):
             steady = (keys.get("interaction") or {}).get("scores", {}).get("support") == 100
             intro["verdict"] = (f"The body is sound: reach, feet, {'balance, ' if steady else ''}nothing gone through (FINAL {ident}). Not checked: whether this is what was asked. "
                                 "Compare the lines below with the request, then hand it in or change it.")
+            interaction = keys.get("interaction") or {}
+            scores = {k: v for k, v in interaction.get("scoresV2", {}).items() if v is not None}
+            if keys.get("rules", 0) >= 64 and scores and interaction.get("scoreV2", 100) < 60:
+                low = min(scores, key=scores.get)
+                intro["verdict"] = (f"Geometry passed (FINAL {ident}). Interaction scored {interaction['scoreV2']}/100. "
+                                    f"The lowest mark was {low} at {scores[low]}/100.")
         measured = result.get("measured") or describe(keys, result.get("fps", 30), None, None, 0, [], [])
         if measured:
             intro["measured"] = measured

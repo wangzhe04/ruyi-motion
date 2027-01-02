@@ -177,9 +177,12 @@ class Answers(unittest.TestCase):
         rows, depths = motion_readback.clearance(tracks, SK, [dict(stool, soft=.04)], report_soft=True)
         self.assertFalse(rows)
         self.assertAlmostEqual(depths["stool"], .032, delta=.002)
-        # Who rests on a hard stool is as deep in it: there soft changes nothing, and is not to blame.
+        # A declared support used to allow 10 cm even on a hard stool.
+        import motion_rules
         standing = [dict(frame=0, support=["left-foot@stool", "right-foot@stool"])]
-        self.assertEqual(motion_readback.clearance(tracks, SK, [dict(stool, soft=.04)], standing, report_soft=True), ([], {}))
+        with motion_rules.by(63):
+            self.assertEqual(motion_readback.clearance(tracks, SK, [dict(stool, soft=.04)], standing, report_soft=True), ([], {}))
+        self.assertEqual(motion_readback.clearance(tracks, SK, [dict(stool, soft=.04)], standing, report_soft=True), ([], depths))
         status = dict(id=self.ident, state="done", result=dict(keys=dict(passed=True), softDepths=depths))
         with patch.object(plugin, "dispatch", return_value=status):
             reply = plugin.call("kimodo_status", dict(id=self.ident))
