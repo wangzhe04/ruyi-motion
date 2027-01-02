@@ -45,11 +45,11 @@ class Answers(unittest.TestCase):
                 self.assertEqual(next(iter(result)), "verdict")
                 self.assertIn("4.1 cm", result["verdict"])
                 self.assertIn("0.0 degrees", result["verdict"])
-                self.assertNotIn("Hand in", result["verdict"])
+                self.assertNotIn("FINAL", result["verdict"])
         xyz[:, :, 0] *= .5
         loop.update(motion_quality.cycle_evidence(data, sk, 30, "inPlace"))
         with patch.object(plugin, "dispatch", return_value=status):
-            self.assertIn("Passed.", plugin.call("kimodo_status", dict(id=self.ident))["verdict"])
+            self.assertIn("The loop closes", plugin.call("kimodo_status", dict(id=self.ident))["verdict"])
         xyz[-1, 5, 1] = .045
         loop.update(motion_quality.cycle_evidence(data, sk, 30, "inPlace"))
         with patch.object(plugin, "dispatch", return_value=status):
@@ -99,7 +99,7 @@ class Answers(unittest.TestCase):
         # The verdict of a performance on a loop stands beside its receipt, not in the field that makes a file play as a loop.
         even = dict(mode="travel", rootGapMetres=0., footGapMetres=0., rotationGapDegrees=0., sidewaysDriftMetres=.01)
         said = plugin.motion_inputs.answer(dict(id=self.ident, state="done", result=dict(loopCheck=even), rlink=dict(operation="motion_perform")))
-        self.assertIn("Passed.", said["verdict"])
+        self.assertIn("The loop closes", said["verdict"])
 
     def test_a_walk_that_goes_forward_is_measured_as_one(self):
         from compose import skeleton
@@ -184,7 +184,7 @@ class Answers(unittest.TestCase):
         with patch.object(plugin, "dispatch", return_value=status):
             reply = plugin.call("kimodo_status", dict(id=self.ident))
         self.assertEqual(reply["soft"], "The body sinks 3.2 cm into the stool because you wrote soft.")
-        self.assertIn("Passed", reply["verdict"])
+        self.assertIn("The body is sound", reply["verdict"])
 
     def test_finished_bend(self):
         import engine

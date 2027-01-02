@@ -66,7 +66,7 @@ class RecoveryTests(unittest.TestCase):
             self.assertNotIn("scope", regular)
         self.assertEqual((self.status.read_bytes(), self.stamp.read_bytes()), original)
         self.preview.write_bytes(b"preview")
-        self.assertEqual(plugin.call("kimodo_status", dict(id=self.job.name)), self.record)
+        self.assertEqual(plugin.call("kimodo_status", dict(id=self.job.name)), dict(self.record, shortId=self.job.name[:6]))
 
     def test_any_bad_master_or_metadata_invalidates_recovery(self):
         for master in self.masters:

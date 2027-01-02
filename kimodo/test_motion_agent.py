@@ -1,6 +1,7 @@
 """Agent admission and output. No workers or models."""
 import json
 from pathlib import Path
+import shutil
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -86,9 +87,10 @@ class Admission(unittest.TestCase):
         rows = [dict(part="left-hand", surface="table", startFrame=i*30, endFrame=i*30+30,
                      withinToleranceFrames=15) for i in range(40)]
         text = motion_summary.describe(dict(surfaceChecks=dict(checks=rows)), 30, [0, 0, 0], [-1, 0, 1], 0, [], [])
+        text = " ".join(text)
         self.assertIn("45 degrees to the right", text)
         self.assertIn("left hand touched the table for 0.5 s", text)
-        self.assertLessEqual(len(text.split()), 80)
+        self.assertLessEqual(len(text.split()), motion_summary.WORDS)
 
     def test_nested_faults_across_checks(self):
         surface = dict(part="left-hand", surface="missing", startFrame=0, endFrame=10)
@@ -148,9 +150,14 @@ class Admission(unittest.TestCase):
         with patch.object(plugin, "dispatch", return_value=status):
             answer = plugin.call("kimodo_status", dict(id=ident))
             self.assertEqual(next(iter(answer)), "verdict")
-            self.assertIn("Passed", answer["verdict"])
-            self.assertIn(ident, answer["verdict"])
-            self.assertIn("optional", answer["advice"])
+            # What was checked, and that it is not the request. Of 25 first takes that passed, 6 were something else.
+            for words in ("The body is sound", ident, "Not checked: whether this is what was asked", "Compare the lines"):
+                self.assertIn(words, answer["verdict"])
+            self.assertNotIn("balance", answer["verdict"])
+            keys["interaction"] = dict(scores=dict(support=100), worst=[dict(text="The torso stays stiff for 0.9 s.", fix="Let the trunk take part.")])
+            answer = plugin.call("kimodo_status", dict(id=ident))
+            self.assertIn("balance", answer["verdict"])
+            self.assertEqual(answer["advice"], "Not needed if the lines fit: The torso stays stiff for 0.9 s. Let the trunk take part.")
             keys["task"]["declaredPassed"] = False
             self.assertNotIn("verdict", plugin.call("kimodo_status", dict(id=ident)))
             keys.update(draft=True, task={})
@@ -175,8 +182,39 @@ class Admission(unittest.TestCase):
         yaw = math.radians(-35)
         keys = dict(contacts=[dict(joint="right-hand", object="drawer", passed=True, startFrame=10, endFrame=55),
                               dict(joint="left-hand", object="key", passed=False, startFrame=0, endFrame=30)])
-        words = motion_summary.describe(keys, 30, [0, 1, 0], [1.9*math.sin(yaw), 1, 1.9*math.cos(yaw)], -35, ["right", "left"], [])
-        for phrase in ("1.9 m straight ahead", "35 degrees to the right", "right hand", "drawer", "1.5 s", "right, left"):
+        keys["task"] = dict(checks=dict(places=[dict(object="cup", frame=40, passed=True)], touches=[dict(joint="left-hand", object="key", passed=False)]))
+        lines = motion_summary.describe(keys, 30, [0, 1, 0], [1.9*math.sin(yaw), 1, 1.9*math.cos(yaw)], -35, ["right", "left"], [])
+        words = " ".join(lines)
+        for phrase in ("1.9 m straight ahead", "35 degrees to the right", "right hand", "drawer", "1.5 s", "frames 10 to 54", "right, left",
+                       "Of your taskChecks 1 of 2 held. Missed: touches left-hand on key."):
             self.assertIn(phrase, words)
-        self.assertNotIn("key", words)
-        self.assertLessEqual(len(words.split()), 80)
+        self.assertNotIn("The left hand tracked", words)
+        self.assertLessEqual(len(motion_summary.describe(keys, 30, None, None, 0, [], ["The cup ends at home."]*200)), motion_summary.WORDS//5)
+
+    def told(self, **args):
+        """The lines of a take that is solved here."""
+        import engine
+        import motion_keys
+        job = self.jobs/("c"*32)
+        shutil.rmtree(job, ignore_errors=True)
+        job.mkdir()
+        with patch.object(engine, "HOME", self.jobs.parent):
+            return motion_keys.keyframe(job, motion_keys.prepared(args), lambda stage: None)["measured"]
+
+    def test_what_nobody_wrote_is_told_first(self):
+        hands = {side+"Hand": dict(position=[x, .25, .42]) for side, x in (("left", .15), ("right", -.15))}
+        low = dict(frame=30, way="squat", **hands)
+        own, *_ = self.told(poses=[dict(frame=0), low, dict(frame=45, **hands), dict(frame=80)], frames=81)
+        self.assertRegex(own, r"^You left the trunk to me: the back is bent \d\d degrees forward and the knees \d+ from frame \d+ to \d+\.$")
+        said, *_ = self.told(poses=[dict(frame=0), dict(frame=30, pelvis=dict(position=[0, .8, -.1], pitchDegrees=35), spine=dict(leanDegrees=30)), dict(frame=80)], frames=81)
+        self.assertRegex(said, r"^The back is bent \d\d degrees forward")
+
+    def test_the_end_and_the_seat_are_measured(self):
+        stand = dict(pelvis=dict(position=[0, 1., 0]), spine=dict(leanDegrees=0))
+        lines = self.told(poses=[dict(frame=0, **stand), dict(frame=20, head=dict(yawDegrees=20)), dict(frame=40, **stand)], frames=41, alive=0)
+        self.assertRegex(" ".join(lines), r"The last pose is (the first again|[\d.]+ cm away from the first \([a-z ]+\), hips [\d.]+ cm, although both are written alike)\.")
+        seat = dict(pelvis=dict(position=[0, .52, 0]), support=["pelvis@stool", "left-foot@ground", "right-foot@ground"],
+                    leftFoot=dict(position=[.12, 0, .42]), rightFoot=dict(position=[-.12, 0, .42]))
+        lines = self.told(poses=[dict(frame=0, **seat), dict(frame=30, **seat)], frames=31,
+                          obstacles=[dict(name="stool", kind="seat", boxMin=[-.2, 0, -.25], boxMax=[.2, .45, .2])])
+        self.assertRegex(" ".join(lines), r"They sit on the stool, 0\.45 m high, and sink \d+\.\d cm into it\.")

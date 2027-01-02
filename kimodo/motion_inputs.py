@@ -189,9 +189,9 @@ def answer(status, full=None):
             analysis = full.get("rlink", {}).get("operation") == "motion_analyze" or "sourceStart" in result
             failed = (result.get("passed") is False or result.get("status") in ("failed", "inconclusive")
                       or any(c.get("status") == "failed" for c in full.get("rlink", {}).get("checks", ())))
-            verdict = ("Loop passed." if failed else "Passed." if analysis else f'Passed. Hand in FINAL {full["id"]}.')+" "+summary
+            verdict = ("The loop closes, but another check failed. " if failed else "The loop closes. " if analysis else f'The loop closes (FINAL {full["id"]}). ')+summary
             if not failed:
-                intro["advice"] = "Further edits are optional."
+                verdict += " Not checked: whether this is what was asked."
         intro = dict(verdict=verdict, **intro)
     if depths := result.get("softDepths"):
         intro["soft"] = " ".join(f"The body sinks {depth*100:.1f} cm into the {name} because you wrote soft." for name, depth in depths.items())
@@ -228,8 +228,8 @@ class Jobs:
 
     def resolve(self, value):
         value = value.lower()
-        if FULL.fullmatch(value) and value in self.ids:
-            return value
+        if FULL.fullmatch(value) and (self.folder/value).exists():
+            return value                                        # Without a look at all the other jobs.
         matches = sorted(i for i in self.ids if i.startswith(value))
         if len(matches) == 1 and len(value) >= 6:
             return matches[0]

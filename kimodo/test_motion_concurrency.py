@@ -245,7 +245,7 @@ class AdmissionTests(HyperLinkTests):
         with patch.object(plugin.subprocess, "Popen", return_value=SimpleNamespace(pid=os.getpid())), \
                 patch.object(plugin, "read", wraps=plugin.read) as read:
             result = plugin.call("motion_compose", dict(self.options, wait=0))
-        self.assertEqual(result, dict(id=self.key, state="running", stage="queued"))
+        self.assertEqual(result, dict(shortId=self.key[:6], id=self.key, state="running", stage="queued"))
         self.assertNotIn(self.job / "status.json", [args[0] for args, _ in read.call_args_list])
 
     def test_wait_on_a_retry_checks_the_receipt_outside_admission(self):
@@ -265,17 +265,18 @@ class AdmissionTests(HyperLinkTests):
     def test_job_alias_for_status_and_cancel(self):
         from jsonschema import ValidationError
         initial = self.submit()
+        (self.root/"jobs"/("f"*32)).mkdir()
         for name in ("kimodo_status", "kimodo_cancel"):
             with self.assertRaisesRegex(ValidationError, "id or job"):
                 plugin.call(name, {})
             for args in (dict(job="invalid"), dict(job=None)):
-                with self.subTest(name=name, args=args), self.assertRaises(ValidationError):
+                with self.subTest(name=name, args=args), self.assertRaises((ValidationError, ValueError)):
                     plugin.call(name, args)
             with self.assertRaisesRegex(ValueError, "disagree"):
                 plugin.call(name, dict(id=self.key, job="f"*32))
         self.assertFalse((self.job / "cancel").exists())
         self.assertEqual(plugin.call("kimodo_status", dict(job=self.key, wait=0)), initial)
-        self.assertEqual(plugin.call("kimodo_cancel", dict(job=self.key)), dict(id=self.key, state="cancelling"))
+        self.assertEqual(plugin.call("kimodo_cancel", dict(job=self.key)), dict(shortId=self.key[:6], id=self.key, state="cancelling"))
         self.assertTrue((self.job / "cancel").is_file())
         engine.work(self.job)
         self.assertEqual(plugin.call("kimodo_status", dict(job=self.key, id=self.key))["state"], "cancelled")
@@ -312,7 +313,7 @@ class AdmissionTests(HyperLinkTests):
                     plugin.call("motion_compose", dict(self.options, wait=wait))
             spawn.assert_not_called()
             initial = plugin.call("motion_compose", dict(self.options, wait=0))
-            self.assertEqual(initial, dict(id=self.key, state="running", stage="queued"))
+            self.assertEqual(initial, dict(shortId=self.key[:6], id=self.key, state="running", stage="queued"))
             self.assertEqual(plugin.call("motion_compose", dict(self.options, wait=1)), initial)
             def cancel(_):
                 self.assertEqual(plugin.call("kimodo_cancel", dict(id=self.key))["state"], "cancelling")

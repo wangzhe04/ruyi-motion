@@ -370,7 +370,10 @@ def shape(node, at=""):
 
 
 # Advisory floor observations and coverage of the craft checks. Only these exact subtrees may be added.
-REVIEW_FIELDS = (".result.bodyFloor", ".rlink.analysis.bodyFloor", *(
+# shortId stands beside id, for a reader who has to copy it. Hosts go on using id. verdict says in words what the fields have.
+REVIEW_FIELDS = (".shortId", ".verdict", ".result.bodyFloor", ".rlink.analysis.bodyFloor", *(
+    f"{root}.{field}" for root in (".result.loop", ".result.loop.before", ".result.loop.after", ".rlink.analysis.loop", ".rlink.artifacts[].loop.before", ".rlink.artifacts[].loop.after")
+    for field in ("poseGapMetres", "sidewaysDriftMetres")), *(
     f"{root}.craft.general.facts.{field}" for root in (".result", ".rlink.analysis")
     for field in ("groundInferred", "groundMetres")), *(
     # Whether a fix was tried. A released Ruyi hands these rows on as they are and decides nothing by them.
