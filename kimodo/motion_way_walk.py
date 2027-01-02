@@ -235,7 +235,7 @@ def delayed(args, row):
     """Move an independent hand target, its hold and release as one unit.
     A clock, another part of the body or a driven object owns its own time.
     """
-    from motion_hand_arrival import clocked
+    from motion_hand_arrival import clocked, moves
     from motion_timeline import MAX_FRAMES
 
     if (row["part"] not in ("left-hand", "right-hand") or
@@ -268,7 +268,7 @@ def delayed(args, row):
     end = args.get("frames", poses[-1]["frame"]+1)
     name = None
     for obj in args.get("objects", ()):
-        if obj.keys() & {"mechanism", "keys", "flights", "track", "drive"}:
+        if obj.keys() & {"mechanism", "flights", "track", "drive"} or moves(obj):
             return
         if obj.get("held"):
             if name or len(obj["held"]) != 1:

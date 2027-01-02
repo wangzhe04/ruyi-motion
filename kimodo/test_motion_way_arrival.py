@@ -147,6 +147,13 @@ class SuccessiveTests(KeyTests):
                     self.assertEqual([hold[2:4] for hold in stage.holds()], [(99, 115)])
                     self.assertEqual([(hold["startFrame"], hold["endFrame"]) for hold in thing["held"]], [(99, 115)])
 
+    def test_a_jar_that_stands_there_puts_nothing_in_the_way(self):
+        args = successive("right", 102, -.16, 2.2)
+        args["objects"] = [dict(name="jar", origin=[1, .8, 2], keys=[dict(frame=0, position=[1, .8, 2])])]
+        self.assertIn("delayedFrom", str(motion_keys.chosen(args)[1]))
+        args["objects"][0]["keys"].append(dict(frame=102, position=[1, .9, 2]))
+        self.assertNotIn("delayedFrom", str(motion_keys.chosen(args)[1]))
+
     def test_a_drawing_goes_on_the_same_times(self):
         """The same request is sent once more with between, and its text has no frames."""
         from test_motion_way_walk import drawer

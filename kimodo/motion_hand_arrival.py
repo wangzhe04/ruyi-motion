@@ -21,6 +21,12 @@ def clocked(args, *fields):
     return any(args.get(k) for k in fields) or isinstance(text, list) and len(text) > 1
 
 
+def moves(obj):
+    """(first, last) frame of each pair of keys between which a thing goes somewhere. A jar that only stands there has one key, or the same twice."""
+    keys = obj.get("keys", ())
+    return [(a["frame"], b["frame"]) for a, b in zip(keys, keys[1:]) if any(a.get(k) != b.get(k) for k in ("position", "degrees"))]
+
+
 def as_solved(args, keys):
     """The request with the times of the finished take: what an automatic walk put off, and the parts that waited for a hand. The stored request has
     those of the author. Whoever reads the take again needs these, or finds a hand away from a thing that it holds."""
@@ -64,8 +70,7 @@ def wait(args):
         start, at, end = first["frame"], hold["startFrame"], last["frame"]
         if not (0 < at-start <= 8 and at+2 <= end < hold["endFrame"] and first.keys() == last.keys()):
             continue
-        if any(a["frame"] < end and b["frame"] > start and any(a.get(k) != b.get(k) for k in ("position", "degrees"))
-               for other in args["objects"] if "mechanism" not in other for a, b in zip(other.get("keys", ()), other.get("keys", ())[1:])):
+        if any(a < end and b > start for other in args["objects"] if "mechanism" not in other for a, b in moves(other)):
             continue                                            # What lies in the drawer was written to move along with it.
         hand = HANDS[hold["joint"]]
         if not any(p["frame"] == at and p.get(hand, {}).get("space") == name and "position" in p[hand] for p in args["poses"]):
