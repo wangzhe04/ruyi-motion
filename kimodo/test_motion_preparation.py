@@ -7,6 +7,7 @@ import numpy as np
 import motion_keys as keys
 import motion_keys_solve as solver
 import motion_rules as rules
+from test_motion_keys import older_legs
 from test_motion_steps import pose
 
 
@@ -22,6 +23,9 @@ def solve(poses, **more):
 
 
 class PreparationTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(older_legs())
+
     def test_two_steps_fit_if_the_right_foot_opens_the_turn(self):
         for count in ({}, dict(steps=2)):
             with self.subTest(count=count):

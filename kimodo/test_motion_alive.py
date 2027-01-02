@@ -265,7 +265,8 @@ class LifeTests(test_motion_keys.KeyTests):
         poses = [dict(frame=0, support=both), dict(frame=30, support=both, rightHand=dict(position=[-.3, 1.1, .45])), dict(frame=60, support=both, rightHand=dict(position=[-.3, 1.1, .45])), dict(frame=90, support=both)]
         wall = dict(name="wall", boxMin=[-1, .8, .3], boxMax=[0, 1.4, .6])
         true, calls = solver.solve, []
-        with patch.object(solver, "solve", side_effect=lambda *a, **k: calls.append(1) or true(*a, **k)):
+        # What a repair would do is tried after this, with solutions of its own.
+        with patch.object(solver, "solve", side_effect=lambda *a, **k: calls.append(1) or true(*a, **k)), patch("motion_fixes.review", return_value=[]):
             result, _, _ = self.author(poses=poses, obstacles=[wall], layers=dict(alive=.6))
         self.assertFalse(result["keys"]["passed"])                      # The hand is written into the wall, and that is what is told.
         self.assertTrue(any("wall" in w for w in result["keys"]["warnings"]))

@@ -64,7 +64,7 @@ def _roll(owner, side, span, before, path, turn, swivel, pitch):
     import motion_keys_solve as solve
     from motion_rules import JOINTS
 
-    leg = owner.limb_leg(side, owner.base_r[span], owner.r[span, 0], owner.p[span])
+    leg = owner.limb_leg(side, owner.base_r[span], owner.r[span, 0], owner.p[span], span)
     _, knee, ankle = solve.SIDES[side]["leg"]
 
     def limits(points, angle):

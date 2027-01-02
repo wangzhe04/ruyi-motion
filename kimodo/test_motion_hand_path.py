@@ -7,7 +7,7 @@ import numpy as np
 from motion_hand_path import diagnose
 import motion_keys
 import motion_rules
-from test_motion_keys import KeyTests
+from test_motion_keys import KeyTests, older_legs
 
 
 def hit(**changes):
@@ -103,6 +103,7 @@ def transfer(axis=None, aperture=False):
 
 
 class Panels(KeyTests):
+    @older_legs()
     def test_a_turning_panel_has_two_distinct_hits_and_replayable_advice(self):
         args = transfer([1., 2., 3.])
         with motion_rules.by(12):

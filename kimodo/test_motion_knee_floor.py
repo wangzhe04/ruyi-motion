@@ -4,6 +4,7 @@ import unittest
 import numpy as np
 
 import motion_keys
+import motion_keys_solve as solver
 import motion_readback as back
 import motion_rules as rules
 from test_motion_keys import KeyTests, SK
@@ -88,6 +89,22 @@ class KneeFloor(KeyTests):
         lines, frames = back.grounded(low, SK, on_floor=at, limit=1)
         self.assertEqual(frames, [5])
         self.assertIn("frames 5 to 9", lines[0])
+
+
+class StandTests(KeyTests):
+    def test_who_stands_up_has_nearly_straight_knees(self):
+        """Recorded people stand with the straighter knee bent by 5 degrees, and nobody here got below 16. A leg that the body passes over quickly keeps its bend."""
+        def knee(height):
+            stand = [dict(frame=f, support=["left-foot@ground", "right-foot@ground"], pelvis=dict(position=[0, height, 0])) for f in (0, 20)]
+            x, (hip, mid, end) = self.author(poses=stand, frames=30, layers=dict(alive=0, upright=False))[2]["posed_joints"][10], solver.SIDES["left"]["leg"][:3]
+            upper, lower = x[mid]-x[hip], x[end]-x[mid]
+            return np.degrees(np.arccos(upper @ lower/np.linalg.norm(upper)/np.linalg.norm(lower)))
+        self.assertLess(knee(1.008), 10.)
+        self.assertAlmostEqual(knee(1.), 17.5, delta=1.)
+        self.assertEqual([round(float(solver.straight(pace)[0]), 3) for pace in (0., .05, .5, 2.)], [.998, .998, .99, .99])
+        with rules.by(63):
+            self.assertGreater(knee(1.008), 16.)
+            self.assertEqual(solver.straight(), (.99, .985))
 
 
 if __name__ == "__main__":

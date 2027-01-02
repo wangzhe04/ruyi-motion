@@ -11,7 +11,7 @@ import motion_fixes
 import motion_keys
 import motion_rules
 import motion_ways as ways
-from test_motion_keys import KeyTests
+from test_motion_keys import KeyTests, older_legs
 
 SHOULDER = 1.429                                # metres of the reference skeleton in a stand
 
@@ -433,6 +433,7 @@ class Takes(KeyTests):
         short = next(one for one in found["findings"] if one["code"] == "out_of_reach")
         self.assertIn("A person bends down.", short["fix"])
 
+    @older_legs()
     def test_the_motion_is_the_same_with_and_without_advice(self):
         args = reach(-.17, .5, .35)
         with patch.object(ways, "advise", lambda *_: None):

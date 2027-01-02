@@ -13,7 +13,7 @@ import motion_rules
 import motion_task
 import motion_underhand
 from test_motion_focus import job
-from test_motion_keys import KeyTests, SK
+from test_motion_keys import KeyTests, SK, older_legs
 from test_motion_palm_pose import tray
 
 
@@ -26,6 +26,7 @@ def automatic(lift=0.):
 
 
 class Underhand(KeyTests):
+    @older_legs()
     def test_observation_does_not_change_motion_or_declared_checks(self):
         args = automatic()
         with motion_rules.by(47):

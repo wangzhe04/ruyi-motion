@@ -86,7 +86,9 @@ class OpenPalm(KeyTests):
 
     def test_reaching_a_wall_must_not_spin_the_hand_over(self):
         # This wall is reachable, but unconstrained IK changed the hand by 26.8 degrees.
-        trial = fit.propose(wipe((-90., 0., 0.), distance=.52), palm=True, rounds=1)
+        wall = wipe((-90., 0., 0.), distance=.52)
+        wall["layers"] = dict(wall.get("layers", {}), upright=False)               # From a stand 2 cm higher the hand comes to it without that.
+        trial = fit.propose(wall, palm=True, rounds=1)
         self.assertTrue(trial["tested"])
         self.assertFalse(trial["recommended"] or trial["edits"])
         self.assertIn("turn the hand", trial["why"])

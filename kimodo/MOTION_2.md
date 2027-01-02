@@ -827,7 +827,7 @@ Agent 应先确认角色、动作意图和场景任务一致，再读取少量�
 
 完整的长动作不用从零写。`motion_guide {"example":"enter-driver-seat-car"}` 和 `exit-driver-seat-car` 返回开门上车、下车关门的整份请求，写在车的地点上，换车只改 `kits`。`car-full-cycle` 从走过来到关门走开连成一条，`enter-low-car-sit-first`、`exit-low-car-both-feet`、`car-full-cycle-low`、`enter-tight-gap`、`enter-high-car-climb-in`、`exit-high-car-climb-down`、`car-full-cycle-high` 是低车、窄车位和高车的走法。`climb-through-window` 是翻过腰高的窗台进屋，`get-on-bicycle` 是从左侧跨上自行车，`combat-roll-forward` 是前滚翻起身，`draw-sword-from-back` 是从背后拔剑、双手劈砍，`sword-combo-three-hits` 是三次命中的连斩，`backflip-off-box` 是后空翻，`ball-behind-back-spear-throw` 是抛球背后接住再投矛。改位置和尺寸即可套用，先后顺序和快慢尽量保留，每个姿态的 `support`、`move` 和收尾的走开也照样带上：漏写 `pelvis@seat`，正常的坐姿会被当成插进座椅。配方里有 `example` 字段的都有这样的范例。
 
-坐标使用米，Y 向上，角色面朝 +Z，+X 是角色左侧。帧率固定 30 fps，帧号从 0 开始。直立站姿的骨盆高约 1.0，写成 0.96 时膝盖已经弯了将近 40 度，看起来像一直半蹲（`motion_plan` 的 `half_squat` 和 `warnings` 里的 `never stands up` 会提醒），坐下约为座面高加 0.1。`leftHand.position` 是手掌中心，直接填把手或方向盘边缘上的点。`leftFoot.position` 是脚踝正下方的鞋底，踩在地面时 y 等于 `groundMetres`。`motion_compose` 和 `motion_analyze` 的脚部目标仍取踝关节。
+坐标使用米，Y 向上，角色面朝 +Z，+X 是角色左侧。帧率固定 30 fps，帧号从 0 开始。直立站姿的骨盆高写 1.008，膝盖弯约 9 度。写成 0.985 到 1.0075 的也当作站直，按 1.008 来，回执的 `keys.upright` 会说是哪几个姿势；原地转身的两头、身体倾斜超过 20 度、坐着、腾空和改片段时不动。预设 `stand`、`relaxed` 和没写骨盆的第一个姿势同样站直。想保留写的高度，就写 `layers.upright: false`。写成 0.96 时膝盖已经弯了将近 40 度，看起来像一直半蹲（`motion_plan` 的 `half_squat` 和 `warnings` 里的 `never stands up` 会提醒），坐下约为座面高加 0.1。`leftHand.position` 是手掌中心，直接填把手或方向盘边缘上的点。`leftFoot.position` 是脚踝正下方的鞋底，踩在地面时 y 等于 `groundMetres`。`motion_compose` 和 `motion_analyze` 的脚部目标仍取踝关节。
 
 ### 怎样规划姿势
 
@@ -1011,7 +1011,7 @@ Agent 应先确认角色、动作意图和场景任务一致，再读取少量�
 导入时，整段动作连同位移会按目标角色的腿长缩放。物体尺寸固定时，按标准骨架做的动作就会对不上：1.12 倍的角色坐进同一辆车，会偏出十几厘米。
 
 - 先用 `motion_editor_inspect` 看项目的 `characterScale`（Godot 角色），或看上一次导入结果里的 `characterScale`（UE）。
-- 把它写进 `motion_keyframe` 的 `characterScale`。骨盆、手脚、物体和障碍物的坐标照常写场景里的真实米数，引擎负责换算，`body` 和 `clearance` 也按真实尺寸报告。骨盆高度要按这个角色写，站直约为 1.0 乘以比例。
+- 把它写进 `motion_keyframe` 的 `characterScale`。骨盆、手脚、物体和障碍物的坐标照常写场景里的真实米数，引擎负责换算，`body` 和 `clearance` 也按真实尺寸报告。骨盆高度要按这个角色写，站直约为 1.008 乘以比例。
 - 同一个动作给不同体型的角色用，要分别生成。手臂、躯干比例与标准骨架差别大时：导入 UE 或 Godot 角色时，碰着、握着东西或搭在自己身上的手会放回原位，结果的 `hands` 写明还差多少米，通常在 0.02 米以内，手臂够不到时更大。搭在身上的手还会按这个角色自己的皮肤保持同样的距离，胖瘦不同也贴在体表，见 EDITORS.md。衣服、腰带等单独的模型没有蒙到骨架上时不算在内，最后以引擎里的画面为准。
 
 ### 节奏和走向
@@ -1765,6 +1765,7 @@ python -m ruyi_motion_reference read clip.mp4 readings.npz --start 3 --seconds 2
 | 代号 | 意思 |
 |---|---|
 | `between_not_used` | 请模型补的动作没有用上，交回的是只有姿势的那版 |
+| `stands_upright` | 写成 0.985 到 1.0075 的站高按站直来了，说明写的是多少、用的是多少、怎样保留原来的 |
 | `clipping` | 身体部位陷进物件 |
 | `close_shave` | 头几乎擦着边缘过去 |
 | `self_clipping` | 身体部位互相陷入 |
