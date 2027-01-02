@@ -80,9 +80,14 @@ def _planned(args, side, frame):
     return any(part in (side+"-hand", "both-hands") and a <= frame < b for part, a, b in args.get("_planned", ()))
 
 
+def _keyed(body, side):
+    """The poses that say something of this hand. An arm that swings along with the steps says nothing."""
+    return [row for row in body.args["poses"] if side+"Hand" in row and not row[side+"Hand"].get("swings") or "pose" in row]
+
+
 def _kept(body, side, f):
     """The hand of the pose in force at that frame, if it stays in a place until the next one."""
-    rows = [row for row in body.args["poses"] if side+"Hand" in row or "pose" in row]
+    rows = _keyed(body, side)
     before = next((row for row in reversed(rows) if row["frame"] <= f), {}).get(side+"Hand", {})
     after = next((row for row in rows if row["frame"] >= f), {}).get(side+"Hand", {})
     return before if "position" in before and "position" in after else None
@@ -100,7 +105,7 @@ def _works(body, side, f, shoulder, sign):
     if any(h["joint"] == side+"-hand" and h["startFrame"] <= f < h["endFrame"] for h in holds):
         return True
     if _kept(body, side, f) is None:
-        f = next((row["frame"] for row in body.args["poses"] if row["frame"] > f and (side+"Hand" in row or "pose" in row)), f)
+        f = next((row["frame"] for row in _keyed(body, side) if row["frame"] > f), f)
     hand, relative = _kept(body, side, f), _seen(body, side, f)
     if hand is None or not _candidate(hand) or _planned(body.args, side, f):
         return hand is not None
@@ -123,15 +128,14 @@ def _resting(body, side, shoulder, leg, sign, other, works):
     home = np.array([.24*sign, -.18, .10])
     previous = stand = None
     groups, group, gestures, tasks, shared, same = [], [], set(), set(), set(), set()
-    # Where this hand hangs in the poses in which he stands upright: in the world, from the pelvis and from the chest.
+    # Where this hand was written in the poses in which he stands upright and it hangs: (space, place).
     hung = []
     for row in body.args["poses"]:
         f, hand = row["frame"], row.get(side+"Hand", {})
         if chest[f, 1, 1] >= UPRIGHT and _candidate(hand):
             point = body.place(hand.get("space", "world"), hand["position"])[f]
-            relative = body.heading[f].T @ (point-body.p[f])
-            if math.dist(relative, home) <= .25:
-                hung.append((point, relative, chest[f].T @ (point-origin[f])))
+            if math.dist(body.heading[f].T @ (point-body.p[f]), home) <= .25:
+                hung.append((hand.get("space", "world"), hand["position"]))
     for row in body.args["poses"]:
         f = row["frame"]
         hand = row.get(side+"Hand", {})
@@ -193,7 +197,7 @@ def _resting(body, side, shoulder, leg, sign, other, works):
         group.append((f, free and not (pair and relative[2] > FRONT) and (along or beside), near or beside))
         if pair:
             shared.add(f)
-        if any(min(map(math.dist, (point, relative, local), places)) <= .08 for places in hung):
+        if any(space == hand.get("space", "world") and math.dist(hand["position"], place) <= .08 for space, place in hung):
             same.add(f)
     # A single relaxed key next to an active pose can shape the approach
     # or withdrawal. Keep it with the task until the trunk straightens.
