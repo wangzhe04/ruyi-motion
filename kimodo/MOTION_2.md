@@ -1575,6 +1575,8 @@ python -m ruyi_motion_reference read clip.mp4 readings.npz --start 3 --seconds 2
 | `jumps_when_let_go` | 放手时物件跳动 | `value` (m), `object` |
 | `moves_without_hand` | 东西动了，说好拿着它或推拉它的那只手不在（`away` 是手离它多远） | `value` (m), `part`, `object`, `away` |
 | `no_hand_assigned` | 门或抽屉在动，没说是哪只手 | `value` (m), `part`, `object` |
+| `hand_taken_for_idle` | 要去够东西的手被当成闲着的手垂了下去 | `value` (m), `part` |
+| `elbow_above_shoulder` | 写了位置的手，胳膊肘高过肩膀 | `part` |
 | `part_waits` | 门或抽屉等手到了才动 | `part`, `object` |
 | `let_go_moving` | 手还在动时放开（`value` 是手的速度） | `value` (m/s), `part`, `object` |
 | `put_down_beside` | 放回时离拿起处有偏差，或歪了（`tilted` 是歪的度数） | `value` (m), `object`, `tilted` |

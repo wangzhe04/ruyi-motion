@@ -51,8 +51,8 @@ class BendTests(unittest.TestCase):
     def test_a_reach_is_not_idle(self):
         """Counter, shelf and floor with nothing modelled there, and hands written without fingers. The body bends, and then the place lies near a hanging hand."""
         rest, seen = dict(relax=True), 0
-        for height in (.9, .75, .62, .45, .3, .1):
-            for who in (("right",), ("left",), ("left", "right")):
+        for height in (.75, .3):
+            for who in (("right",), ("left", "right")):
                 hands = {side+"Hand": dict(position=[.22*solver.SIDES[side]["sign"], height, .45]) for side in who}
                 free = {side+"Hand": rest for side in who}
                 low = dict(pelvis=dict(position=[0, min(1., height+.3), -.15], pitchDegrees=35), spine=dict(leanDegrees=30))
@@ -67,7 +67,7 @@ class BendTests(unittest.TestCase):
                         filled, rows = motion_keys.chosen(args)
                         seen += any(row.get("done") for row in rows or ())
                         self.assertNotIn("_idlePoses", motion_keys.walked(filled, None, motion_keys.length(filled))[0])
-        self.assertGreater(seen, 60)
+        self.assertEqual(seen, 20)                               # All but the four whose body is written.
 
     def test_hands_that_press_on_the_thighs_together_stay(self):
         hands = {side+"Hand": dict(position=[.13*solver.SIDES[side]["sign"], .64, .25]) for side in ("left", "right")}

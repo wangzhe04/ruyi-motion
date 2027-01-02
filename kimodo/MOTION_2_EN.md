@@ -1566,6 +1566,8 @@ Codes that are put together by a rule:
 | `jumps_when_let_go` | a thing jumps when let go | `value` (m), `object` |
 | `moves_without_hand` | a thing moved while the hand that holds or drives it was elsewhere (`away`: how far) | `value` (m), `part`, `object`, `away` |
 | `no_hand_assigned` | a door or drawer moves and no hand is named for it | `value` (m), `part`, `object` |
+| `hand_taken_for_idle` | a hand that has a place to reach was left hanging | `value` (m), `part` |
+| `elbow_above_shoulder` | the elbow of a placed hand stands above the shoulder | `part` |
 | `part_waits` | a door or drawer waits until the hand is there | `part`, `object` |
 | `let_go_moving` | let go while the hand still moves (`value`: speed of the hand) | `value` (m/s), `part`, `object` |
 | `put_down_beside` | put down beside where it was taken, or tilted (`tilted`: degrees) | `value` (m), `object`, `tilted` |
