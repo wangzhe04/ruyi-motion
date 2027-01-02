@@ -755,8 +755,10 @@ class JobTests(unittest.TestCase):
                 with self.subTest(more), self.assertRaisesRegex(ValueError, text):
                     files.admit("kimodo_review", dict(source=path, **more))
             files.admit("kimodo_review", dict(source=path, seconds=2, view="top", frames=[3], film=False))
-            with self.assertRaisesRegex(ValueError, "Frame 10 .*frames 0 to 9"):
-                files.admit("kimodo_review", dict(source=path, frames=[9, 10]))
+            # After the end comes the last frame, and it is told. A frame that is there is not replaced by another.
+            files.admit("kimodo_review", dict(source=path, frames=[9, 10]))
+            with self.assertRaisesRegex(ValueError, "Frame 9 .*frames 0 to 2"):
+                files.admit("kimodo_review", dict(source=path, seconds=.1, frames=[9]))
 
     def test_a_place_of_a_kit_is_refused_with_a_way_out(self):
         args = pair([pose(0, leftHand=dict(anchor="pull"))])
@@ -990,10 +992,9 @@ class JobTests(unittest.TestCase):
         self.assertEqual((fps, len(film), len(sheet), sheet[0]), (30, 61, 12, 0))
         self.assertIn(24, sheet)
         self.assertEqual(picture.wanted(dict(frames=[3, 60]), scene)[2], [3, 60])
-        with self.assertRaisesRegex(ValueError, "Frame 61 .*frames 0 to 60"):
-            picture.wanted(dict(frames=[3, 61]), scene)
-        with self.assertRaisesRegex(ValueError, "frames 0 to 60"):
-            picture.wanted(dict(frames=[90]), scene)
+        said = []
+        self.assertEqual(picture.wanted(dict(frames=[3, 61]), scene, said)[2], [3, 60])
+        self.assertIn("frame 61", said[0])
         self.assertEqual([(row["place"], row["frame"], row["bad"]) for row in picture.closeups(scene)], [("a.right-hand", 34, False)])
         # A scene in which a hand takes a thing is seen from the side of the hands as well.
         cup, passing = files.opened(self.job("motion_scene", ThingTests().passing())["result"]["scene"])
