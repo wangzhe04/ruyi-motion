@@ -13,6 +13,7 @@ import motion_drive
 import motion_face
 import motion_hits
 import motion_continue
+import motion_idle
 import motion_kit
 from motion_library import npz
 import motion_pins
@@ -890,7 +891,7 @@ def walked(args, base, frames, *, loaded=None):
             pivot = dict(pivot, pose=dict(pivot["pose"], pelvis=dict(pivot["pose"]["pelvis"], position=[x, high, z])))
         wrote = motion_steps.pivoted(wrote, pivot)
         args = upright(wrote)
-    stepped = motion_speech.among(stepped, gestures)
+    stepped = motion_idle.hanging(motion_speech.among(stepped, gestures), frames)
     at = {row["frame"]: i for i, row in enumerate(stepped["poses"])}
     for gesture in written:
         # A landing and a hand key can share one frame. Measure only the part that was written.
@@ -1525,6 +1526,8 @@ def assess(asked, args, notes, data, sk, base, sourced, detours, details=None, w
         keys["phrasing"] = args["phraseReport"]
     if "uprightReport" in args:
         keys["upright"] = args["uprightReport"]
+    if "idleReport" in args:
+        keys["idle"] = args["idleReport"]
     if "bracedStepsReport" in args:
         keys["bracedSteps"] = args["bracedStepsReport"]
     if "panelReachReport" in args:

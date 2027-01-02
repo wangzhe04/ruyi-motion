@@ -6,6 +6,7 @@ legs and the hands on things after that, so whatever stands or holds stays where
 from functools import cached_property
 import math
 
+import motion_idle
 import motion_rules
 import motion_timeline
 
@@ -64,7 +65,8 @@ def look_of(args):
 
 
 def wanted(args):
-    return any(spec_of(args).values()) or bool(args.get("style")) or any("shoulders" in p or p.get("accent") for p in args.get("poses", ()))
+    return (any(spec_of(args).values()) or bool(args.get("style")) or motion_idle.breathing_arms(args)
+            or any("shoulders" in p or p.get("accent") for p in args.get("poses", ())))
 
 
 def idle_arm(args, side, n, *, reference=False):
@@ -564,6 +566,10 @@ class Life:
             out = np.clip(tilt, [-15., -4.], [70., 40.])*[.85, .7]*ease((up[:, 1:2]-.2)/.3)*min(1., 2.*max(self.spec["drag"], self.look["lean"]/20.))
             out[:, 0] *= 1.-.85*self.lowers
         out[:, 1] += self.look["out"]
+        if motion_idle.breathing_arms(self.args):
+            breath = self.args["layers"]["breath"]
+            phase = self.t/(FPS*breath.get("periodSeconds", 4.)) % 1.
+            out[:, 0] -= np.where(phase < .4, ease(phase/.4), ease((1.-phase)/.6))*min(1.5, breath.get("amplitudeDegrees", 1.))
         if size > 0:
             # Two arms at rest never hang alike: one is a little farther ahead, and both wander on their own.
             lean, away, first, second = (2.5, -2., 1.7, 4.4) if side == "left" else (-1.5, .6, 3.6, .9)
@@ -574,7 +580,7 @@ class Life:
             swung = spring(push*.1, 1.15 if side == "left" else 1.05, .24, self.loop)*size
             out += np.clip(swung, -20., 20.)*[1., .5]
         out[:, 1] = np.maximum(out[:, 1], -5.)
-        return out*self.arm_gain[side][:, None]
+        return motion_idle.follow(self, side, out)*self.arm_gain[side][:, None]
 
     def bend(self, side):
         """Degrees that the elbow of a hanging arm is bent: it is never straight at rest, and the two are not alike."""
@@ -585,8 +591,9 @@ class Life:
         """Where a hand of the body really is, and how its wrist gives way. chest is (rotation, origin), mine says how much of each frame belongs
         to the body, and beside how much of that is a place that was given beside the pelvis."""
         import numpy as np
+        point = motion_idle.release(self, side, point)
         if not self.on or not (mine > 0).any():
-            return point, np.zeros(self.n)
+            return motion_idle.breathe(self, side, point, chest), np.zeros(self.n)
         rotation, origin = chest
         local = np.einsum("nji,nj->ni", rotation, point-origin)
         look, sign = self.look, 1. if side == "left" else -1.
@@ -614,7 +621,7 @@ class Life:
             # The hand trails: led by its back it closes, led by its palm it bends back. It flicks on when the arm stops.
             wrist = spring(-np.sum(way*facing, axis=1)*(2*np.pi*2.6/FPS)**2*7., 2.6, .4, self.loop)*size
             wrist = np.clip(wrist, -20., 20.)*away
-        return point, wrist
+        return motion_idle.breathe(self, side, point, chest), wrist
 
     def clear(self, local):
         """0 for a hand that touches its own trunk or head, 1 for one in the air. local is seen from the chest."""
