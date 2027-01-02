@@ -4733,11 +4733,13 @@ def report(args, values, sk, trace):
     n = len(tracks["root_positions"])
     placed = {row["frame"] for row in args["poses"] if "auto" in row}
     written = [row.get("gesture", row) for row in args["poses"] if "auto" not in row or "gesture" in row]
-    warnings, look, clamped, vital, lean = [], [row["frame"] for row in written], [], [], None
+    warnings, look, clamped, vital, lean, spared = [], [row["frame"] for row in written], [], [], None, []
     for joint, short in trace["clamps"].items():
         short = short*size
         for a, b, peak in ranges(short, .005):
             if motion_rules.rule() >= 64 and short[peak] <= motion_rules.at("reach.underWay")*size and under_way(args, contacts, joint, a, b):
+                # No fault, but the receipt has it: a take that somebody passes off as that of another request differs here.
+                spared.append(dict(joint=joint, startFrame=a, endFrame=b, shortMetres=round(float(short[peak]), 4)))
                 continue
             clamped.append(dict(joint=joint, startFrame=a, endFrame=b, maxShortfallMetres=round(float(short[peak]), 4),
                                 peakFrame=peak))
@@ -5022,5 +5024,5 @@ def report(args, values, sk, trace):
     named = [{k: row[k] for k in ("frame", "name", "support") if k in row} for row in written]
     return dict(schema=SCHEMA_ID, poses=named, passed=sound(targets, contacts, clamped) and not any("floatsMetres" in row for row in held), **(dict(held=held) if held else {}),
                 warnings=[text for _, text in warnings[:10]], targets=targets, contacts=contacts, reach=clamped,
-                **(dict(surface=surfaced) if surfaced else {}), ballistic=flights, pelvisLoweredMetres=round(float((lowered+stepped).max(initial=0.)), 4),
+                **(dict(onTheWay=spared[:24]) if spared else {}), **(dict(surface=surfaced) if surfaced else {}), ballistic=flights, pelvisLoweredMetres=round(float((lowered+stepped).max(initial=0.)), 4),
                 minFootHeightMetres=round(float(low.min()), 4), reviewFrames=frames)
