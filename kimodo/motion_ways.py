@@ -152,8 +152,8 @@ def unfold(way, s, ahead, high, force, hands, trunk=None, people=True):
         q[:, PARTS.index(name)] = rest+share*s
     if trunk is not None and way == "squat":
         pelvis, back = trunk.T
-        q[:, 2] = np.where(np.isfinite(pelvis), pelvis, np.where(np.isfinite(back), s-back, q[:, 2]))
-        q[:, 3] = np.where(np.isfinite(back), back, np.where(np.isfinite(pelvis), s-pelvis, q[:, 3]))
+        q[:, 2] = np.where(np.isfinite(pelvis), pelvis, np.where(np.isfinite(back), np.clip(s-back, -20, 60), q[:, 2]))
+        q[:, 3] = np.where(np.isfinite(back), back, np.where(np.isfinite(pelvis), np.clip(s-pelvis, -20, 60), q[:, 3]))
     q[:, 5:7] = np.clip(q[:, 5:7], [-15, -6], [26, 33])
     if not kneels:
         knee = np.minimum(row["knee"][0]+row["knee"][1]*s, row["knee"][2]) if isinstance(row["knee"], list) else row["knee"]
@@ -215,8 +215,11 @@ def tables(ahead, high, tau, force, hands, places, trunk=None, people=True):
         if people and own is None and shape(way) is not WAYS[way]:
             # When somebody squats was fitted to people once, with the squat of that time. How it is done does not change when.
             before = cheapest(way, known[:, 0]-off, known[:, 1], known[:, 2], force, hands, top, people=False)
-            both = (before["price"] < NEVER) & (found["price"] < NEVER)
-            found["price"], found["hips"] = np.where(both, before["price"], found["price"]), np.where(both, before["pelvis"][:, 1], found["pelvis"][:, 1])
+            # What only a bent back reaches is still reached with one.
+            stoops = (before["price"] < NEVER) & (found["price"] >= NEVER)
+            found = {key: np.where(stoops.reshape(-1, *[1]*(value.ndim-1)), before[key], value) for key, value in found.items()}
+            reached = before["price"] < NEVER
+            found["price"], found["hips"] = np.where(reached, before["price"], found["price"]), np.where(reached, before["pelvis"][:, 1], found["pelvis"][:, 1])
         found["pelvis"][:, 0] += off
         found["price"] = np.where(known[:, 0] < .2, NEVER, found["price"]+WAYS[way].get("perSecond", 0.)*known[:, 2])
         found["upright"] = np.full(len(known), top is not None)
@@ -363,6 +366,14 @@ def turned(v, yaw):
     return np.array((v[0]*c+v[1]*s, v[1]*c-v[0]*s))
 
 
+def alike(hand, other):
+    """Whether two poses put a hand at the same place, by the words alone."""
+    a, b = hand.get("position"), other.get("position")
+    if a is None or b is None:
+        return a is b and hand.get("relax") == other.get("relax")
+    return hand.get("space", "world") == other.get("space", "world") and np.linalg.norm(np.array(a, float)-b) < .02
+
+
 def stances(args, *, closed=None, stations=None):
     """For every pose where the feet are and which way they point if the request leaves the body open there, else None. What is left out of a pose stays as it was,
     and between two different places the body is on its way. stations: filled with the poses that write nothing but where an upright body stands. The trunk is open there."""
@@ -392,7 +403,7 @@ def stances(args, *, closed=None, stations=None):
         if "pose" in p:
             tilt = {}
         # Who names a way down is down from here on for as long as the hands stay.
-        if i in said or "way" in p or down and any(key in p and any(p[key].get(k) != down.get(key, {}).get(k) for k in ("space", "position")) for key in ("leftHand", "rightHand")):
+        if i in said or "way" in p or down and any(key in p and not alike(p[key], down.get(key, {})) for key in ("leftHand", "rightHand")):
             down = p if motion_rules.rule() >= 64 and i not in said and p.get("way") in DEEP else None
         # Who asks for a squat and writes how far the trunk leans wants a squat that leans so far. Nothing of it lasts: the engine brings the body up again.
         wished = WISHED if down and down["way"] == "squat" else ()
@@ -475,7 +486,7 @@ def reaches(args, stands, things, n, asked, *, both=None, stations=None):
         hand, joint = side+"Hand", side+"-hand"
         if "pose" in pose or {"position", "relax"} & pose.get(hand, {}).keys():
             return True
-        return (pose.get("way") == "stand" and stands[i] and hand not in pose and not any(part.split("@")[0] == joint for part in pose.get("support", ()))
+        return (pose.get("way") == "stand" and (stands[i] or motion_rules.rule() >= 64 and "position" in pose.get("pelvis", {})) and hand not in pose and not any(part.split("@")[0] == joint for part in pose.get("support", ()))
                 and not any(h["joint"] == joint and h["startFrame"] <= pose["frame"] < h["endFrame"] for h in windows))
 
     told = {side: [(i, p.get(side+"Hand", {})) for i, p in enumerate(poses) if ends(side, i, p)] for side in SIDES}
@@ -519,12 +530,15 @@ def reaches(args, stands, things, n, asked, *, both=None, stations=None):
             if a < limit and a <= frame+1 < b:
                 frame = min(b-1, limit)
         return frame
-    joint = [] if stations is None else list(together(args, stands, stations, told, of, spot, asked, n, fixed_until))
+    # Poses that only say how the trunk leans while the body is down for a hand. They count as a moment of that stretch.
+    leans = {i for i, p in enumerate(poses) if motion_rules.rule() >= 64 and stands[i] and "way" not in p and ("pitchDegrees" in p.get("pelvis", {}) or "leanDegrees" in p.get("spine", {}))}
+    joint = [] if stations is None else list(together(args, stands, stations, told, of, spot, asked, n, fixed_until, leans))
     joined = {run["keys"][0]: run for run in joint}
 
     for side in SIDES:
         # A hand that stays when the other one lets go has nothing new to say there, but the body goes on for it alone.
-        rows = sorted([*told[side], *((run["later"], of(side, run["later"])) for run in joint if side in run["stays"])], key=lambda row: row[0])
+        rows = sorted([*told[side], *((run["later"], of(side, run["later"])) for run in joint if side in run["stays"]),
+                       *((i, of(side, i)) for i in leans if side+"Hand" not in poses[i] and "position" in of(side, i))], key=lambda row: row[0])
         others, k = told["left" if side == "right" else "right"], -1
 
         def held_until(frame, limit, side=side):
@@ -578,7 +592,7 @@ def reaches(args, stands, things, n, asked, *, both=None, stations=None):
     yield from joint
 
 
-def together(args, stands, stations, told, of, spot, asked, n, fixed_until):
+def together(args, stands, stations, told, of, spot, asked, n, fixed_until, leans):
     """Stretches in which both hands have places near each other: a box, a rail, a bar. One body has to serve both, so it goes to the middle between them.
     Only where a pose asks for a way. A stretch goes on with what the hands are at, also while it moves, until one of them lets go or the request writes the body.
     Where a pose writes the place of the body and nothing else about it, as before and after a walk, the feet stay there and only the trunk helps."""
@@ -608,7 +622,7 @@ def together(args, stands, stations, told, of, spot, asked, n, fixed_until):
             return at(stop)
         now = at(stop, True) if motion_rules.rule() >= 64 and asked[i] in DEEP and "way" not in poses[stop] else None
         return now if now and max(np.linalg.norm(now[side]-before[side]) for side in SIDES) < .02 else None
-    i, news = 0, {j for side in SIDES for j, _ in told[side]}
+    i, news = 0, {j for side in SIDES for j, _ in told[side]} | leans
     while i < len(poses):
         first = at(i)
         if first is None:
@@ -1108,7 +1122,7 @@ def reach_of(args, stands, run, last, size, left, wish, reserve=None, rooted=Fal
         missing = f" and stays {found['short']*size:.2f} m short" if found["short"]*size > .005 else ""
         if trunk is not None and (free := plan(places, trunk=None))["way"]:
             # It does with a trunk of the engine. Then the written degrees are what keeps the hand away.
-            m = found["hard"]
+            m = found["hard"] if np.isfinite(trunk[found["hard"]]).any() else int(np.isfinite(trunk).any(1).argmax())
             q = free["found"]["squat"]["posture"][m, free["path"][m][1]]
             said, values = [(f"{part}.{name}", k) for k, (part, name) in enumerate((("pelvis", "pitchDegrees"), ("spine", "leanDegrees"))) if np.isfinite(trunk[m, k])], (q[2], q[3])
             row.update(way="none", frame=int(frames[m]), shortMetres=round(found["short"]*size, 2),

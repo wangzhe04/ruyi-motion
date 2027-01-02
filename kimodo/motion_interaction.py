@@ -1413,7 +1413,7 @@ def _leans_out(scene, request, spots, seated, ground, speed, told, window):
             free[touch["start"]:touch["end"]] = False
     for a, b in told:
         free[max(0, a-4):b+4] = False
-    away = np.array([_outside(ground[f], spots[f], row["sole"]) if free[f] and spots[f] else 0. for f in range(stage.n)])/stage.size
+    away = np.array([_outside(ground[f], spots[f], row["sole"]*stage.size) if free[f] and spots[f] else 0. for f in range(stage.n)])/stage.size
     for a, b in runs(away > row["far"], row["frames"]):
         if window and (b <= window[0] or a >= window[1]):
             continue
@@ -1421,8 +1421,9 @@ def _leans_out(scene, request, spots, seated, ground, speed, told, window):
         nearest = np.mean(spots[f], axis=0)-ground[f]
         move = nearest/max(np.linalg.norm(nearest), 1e-9)*(away[f]+.03)*stage.size
         found.append(find("off_balance", "warning", (a, b), f, f"The weight is {away[f]*100:.0f} cm beside the soles in frames {a} to {b-1}, while the body stands nearly still. Nobody stands like that without falling.",
-                          f"Shift the pelvis {step_in_words([move[0], 0., move[1]])} {request.where(f)}, or set a foot under it.", value=away[f], part="torso", at=stage.joint("Hips")[f],
+                          f"Shift the pelvis {step_in_words([move[0], 0., move[1]])} {request.where(f)}, or set a foot under it.", value=away[f], expected=[0, row["far"]], unit="m", part="torso", at=stage.joint("Hips")[f],
                           weight=.6+4*away[f], wide=2., edit=(request.place(f, "pelvis", [move[0], 0., move[1]], stage) or (None, None))[1]))
+        found[-1]["_"]["new"] = True                           # The kind is an old one, this way of finding it is not.
     return found
 
 
@@ -2117,7 +2118,7 @@ def _judge(stage, overlaps, before, window=None, *, baseline=False):
     else:
         # The original score predates the separate observation about friction.
         original_grip = (row["_"]["originalPress"] if row["kind"] == "slide_friction" else row for row in beside)
-        first = [row for row in original_grip if since(row["kind"]) <= motion_rules.OLD]
+        first = [row for row in original_grip if since(row["kind"]) <= motion_rules.OLD and "new" not in row["_"]]
         # Match every interval of the base, including repeats omitted from its short report.
         now += feet(scene, request)
         if motion_rules.rule() >= 6:

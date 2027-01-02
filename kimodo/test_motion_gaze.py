@@ -59,6 +59,29 @@ class GazeTests(KeyTests):
         # Before the look goes down it stands as ever, and the hips and the feet do not move for it.
         self.assertLess(abs(down(tracks["global_rot_mats"][0], motion_face.CHEST)-wrote[0]), 1.)
 
+    def test_a_lean_that_is_written_before_a_look_stays(self):
+        """It used to grow from 10 to 20 degrees for a look that came a second later."""
+        args = dict(poses=[dict(frame=0), dict(frame=20, spine=dict(leanDegrees=10)), dict(frame=40, head=dict(lookAt=[0, .15, .45]))], layers=dict(alive=0))
+        _, new, _ = self.author(**args)
+        with mock.patch.object(solver.Solver, "bowed", lambda self: None):
+            _, old, _ = self.author(**args)
+        np.testing.assert_array_equal(new["local_rot_mats"], old["local_rot_mats"])
+
+    def test_eyes_that_are_switched_off_leave_the_look_to_the_neck(self):
+        args = looking(self.FLOOR, spine=dict(leanDegrees=5))
+        for face in (False, dict(eyes=False)):
+            new, _, _ = self.split(dict(args, face=face))
+            self.assertAlmostEqual(new[2], new[1], delta=.1)
+            self.assertGreater(new[1]-new[0], 42.)
+
+    def test_the_eyes_stay_low_as_long_as_the_neck_does(self):
+        args = dict(poses=[dict(frame=0, head=dict(lookAt=[0, .15, .45])), dict(frame=20), dict(frame=40)], layers=dict(alive=0))
+        for face in ({}, dict(face=True)):
+            _, _, tracks = self.author(**args, **face)
+            eyes = [down(turned, motion_face.EYES[0])-down(turned, motion_face.HEAD) for turned in tracks["global_rot_mats"][[10, 39]]]
+            self.assertAlmostEqual(*eyes, delta=5.)
+            self.assertGreater(min(eyes), 17.)
+
     def test_the_chest_stays_out_of_the_way_to_a_written_lean(self):
         """Somebody squats for a cup, and looks at it all the way down. A chest that helped before sent the hand through the cup."""
         args = looking(self.FLOOR)

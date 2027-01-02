@@ -194,8 +194,10 @@ def over(old, new, args):
 
 
 def gaze_windows(args, n):
-    """(first, end, point) while the poses ask the head to look at a place."""
+    """(first, end, point) while the poses ask the head to look at a place. Since rules 64 a pose that says nothing about the head leaves it where it looks, as the neck does."""
     rows, poses = [], args.get("poses", ())
+    if motion_rules.rule() >= 64:
+        poses = [pose for pose in poses if "head" in pose or "pose" in pose]
     for a, b in zip(poses, [*poses[1:], None]):
         if "lookAt" in a.get("head", {}):
             rows.append((a["frame"], min(n, b["frame"]-3) if b and "head" in b else min(n, b["frame"]) if b else n, a["head"]["lookAt"]))
@@ -216,7 +218,7 @@ def act(r, p, args, sk, seen=None):
     head = tracks["global_rot_mats"][:, HEAD]
     if on["eyes"]:
         if motion_rules.rule() >= 64:
-            r[:, list(EYES)] = np.eye(3)           # A look far down has turned them already.
+            r[:, list(EYES)] = np.eye(3)           # A look far down has turned them already. It comes again below, with all the rest.
         middle = tracks["posed_joints"][:, list(EYES)].mean(axis=1)
         eyes, jumps = looks(head, middle, [(a, b, (seen[at][a:b] if isinstance(at, str) else np.array(at))/size) for a, b, at in gaze_windows(args, n)])
         turned = Rotation.from_euler("YX", eyes, degrees=True).as_matrix()

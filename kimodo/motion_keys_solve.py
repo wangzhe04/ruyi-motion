@@ -1541,10 +1541,9 @@ class Solver:
     def bowed(self):
         """Degrees that the chest goes down with a look far below it, in every frame. None where no pose needs that, or all of them say how far it leans."""
         rows = self.args["poses"]
-        # As long as a later pose writes a lean the chest is on its way to that.
-        last = max((i for i, row in enumerate(rows) if "leanDegrees" in row.get("spine", {})), default=-1)
-        free = {i for i, row in enumerate(rows) if i > last and "lookAt" in row.get("head", {}) and "source" not in row.get("pose", {})}
-        if motion_rules.rule() < 64 or self.based or not free:
+        # A lean that is written anywhere stays until the next one, and before the first the chest is on its way to it. All of that is the author's.
+        free = {i for i, row in enumerate(rows) if "lookAt" in row.get("head", {}) and "source" not in row.get("pose", {})}
+        if motion_rules.rule() < 64 or self.based or not free or any("leanDegrees" in row.get("spine", {}) for row in rows):
             return None
         rotation, origin = self.chest
         neck, eyes = chain(rotation, origin, self.r, (4, 5, 6), self.rest)
@@ -1572,6 +1571,8 @@ class Solver:
         looking = np.stack((np.degrees(np.arctan2(facing[:, 0], facing[:, 2])),
                             -np.degrees(np.arcsin(np.clip(facing[:, 1], -1., 1.)))), axis=1)
         keys, glance, self.gaze = Keys(), Keys(), {}
+        face = self.args.get("face")
+        sees = face is not False and (not isinstance(face, dict) or face.get("eyes", True))   # Who switches the eyes off has them still.
         for i, row in enumerate(self.args["poses"]):
             spec, frame = row.get("head"), row["frame"]
             if spec is None:
@@ -1591,8 +1592,9 @@ class Solver:
                 yaw -= 2*np.pi*np.round(yaw[frame]/(2*np.pi))
                 answer[:, 0] = np.clip(np.degrees(yaw)-looking[:, 0], -NECK_YAW, NECK_YAW)
                 down = -np.degrees(np.arctan2(ray[:, 1], np.hypot(ray[:, 0], ray[:, 2])))-looking[:, 1]
-                answer[:, 1] = np.clip(folded(down), -NECK_PITCH, NECK_PITCH)
-                aside[:, 1] = np.clip(down-folded(down), 0., GAZE["eyes"])
+                neck = folded(down) if sees else down
+                answer[:, 1] = np.clip(neck, -NECK_PITCH, NECK_PITCH)
+                aside[:, 1] = np.clip(down-neck, 0., GAZE["eyes"])
                 self.gaze[i] = look[frame] if look.ndim > 1 else look
             else:
                 answer[:] = self.nodding(i, spec) if self.exact(i) else [spec.get(k+"Degrees", 0.) for k in ("yaw", "pitch", "roll")]

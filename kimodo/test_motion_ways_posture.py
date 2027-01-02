@@ -169,6 +169,64 @@ class Squat(KeyTests):
             _, rows = motion_keys.chosen(motion_keys.prepared(args))
         self.assertFalse(any(row["done"] for row in rows if row["way"] == "squat"))
 
+    def done(self, args):
+        """What became of every way, without solving."""
+        filled, rows = motion_keys.chosen(motion_keys.prepared(args))
+        return filled, [(row["frame"], row["way"], row["done"]) for row in rows], rows
+
+    def test_one_hand_lets_go_when_a_later_pose_writes_the_hips_too(self):
+        args = dict(poses=[dict(frame=0, way="stand"), dict(frame=40, way="squat", rightHand=dict(position=[-.18, .2, .35]), spine=dict(leanDegrees=15)),
+                           dict(frame=80, way="stand", pelvis=dict(position=[0, 1, -.12]))])
+        filled, rows, _ = self.done(args)
+        self.assertEqual(rows, [(40, "squat", True)])
+        last = filled["poses"][-1]
+        self.assertEqual((last["pelvis"]["position"], last["pelvis"]["pitchDegrees"], last["spine"]["leanDegrees"], last["rightHand"]), ([0, 1, -.12], 0, 0, dict(relax=True)))
+
+    def test_hands_that_stay_are_known_by_their_place(self):
+        """With space written the one time and not the other, or a centimetre beside, the squat used to end there."""
+        for more in (dict(space="world"), dict(position=[.18, .21, .35])):
+            args = lifting()
+            held = args["poses"][2]
+            del held["way"]
+            held.update(spine=dict(leanDegrees=10), leftHand=dict(held["leftHand"], **more))
+            self.assertEqual(self.done(args)[1], [(60, "squat", True)])
+
+    def test_a_lean_between_two_poses_of_the_hands_is_heard(self):
+        args = lifting()
+        args["poses"][2] = dict(frame=50, pelvis=dict(pitchDegrees=0), spine=dict(leanDegrees=0))
+        args["poses"].insert(3, dict(frame=60, **{key: args["poses"][1][key] for key in ("leftHand", "rightHand")}))
+        for hands in (2, 1):
+            _, rows, told = self.done(args)
+            self.assertEqual(rows, [(50, "none", False)])
+            self.assertIn("trunk as written", told[0]["why"])
+            for pose in args["poses"]:
+                pose.pop("leftHand", None)
+
+    def test_degrees_of_the_engine_can_be_written(self):
+        for pitch in (-50, 120):
+            filled, _, _ = self.done(lifting(pelvis=dict(pitchDegrees=pitch)))
+            self.assertLessEqual(abs(filled["poses"][1].get("spine", {}).get("leanDegrees", 0)), 60)
+
+    def test_the_advice_names_the_pose_that_wrote_the_trunk(self):
+        args = lifting(.1, .2)
+        args["poses"][2].update(pelvis=dict(pitchDegrees=60), spine=dict(leanDegrees=80), leftHand=dict(position=[.18, .3, .2]), rightHand=dict(position=[-.18, .3, .2]))
+        for pose in args["poses"][1:3]:
+            pose.update(leftFoot=dict(position=[.1, 0, 0]), rightFoot=dict(position=[-.1, 0, 0]))
+        _, rows, told = self.done(args)
+        self.assertEqual(rows, [(60, "none", False)])
+        self.assertRegex(told[0]["why"], r"Leave out pelvis\.pitchDegrees and spine\.leanDegrees, or write")
+
+    def test_when_somebody_squats_is_as_before(self):
+        """Only how it is done is new. Where the new squat does not get, the old one still does."""
+        far = np.arange(.2, 1., .1)[:, None]
+        for hands in (1, 2):
+            for high in (.08, .2, .35, .5, .7):
+                taken = {}
+                for version in (63, 64):
+                    with rules.by(version):
+                        taken[version] = [ways.choose(at[None], [high], 1., hands=hands)["way"] for at in far]
+                self.assertEqual(taken[63], taken[64])
+
     def test_a_trunk_that_keeps_the_hands_away_is_named(self):
         """It used to stop looking for the body without a word, and the hands missed by more than half a metre."""
         args = lifting(pelvis=dict(pitchDegrees=0), spine=dict(leanDegrees=0))

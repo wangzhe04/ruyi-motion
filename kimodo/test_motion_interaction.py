@@ -335,8 +335,14 @@ class Interaction(unittest.TestCase):
         row = self.told(stage(r, p, obstacles=box), "off_balance", soles)
         self.assertEqual(row["severity"], "warning")
         self.assertIn("towards +Z", row["fix"])
+        self.assertEqual((row["expected"], row["unit"]), ([0, .04], "m"))
+        # The old score compares old and new takes, so it knows nothing of this.
+        new = judge.report(stage(r, p, obstacles=box))
         with motion_rules.by(63):
             self.assertEqual(said(stage(r, p, obstacles=box)), [])
+            old = judge.report(stage(r, p, obstacles=box))
+        self.assertEqual((new["score"], new["scores"]), (old["score"], old["scores"]))
+        self.assertLess(new["scoreV2"], old["scoreV2"])
         # Who has the weight over the feet, goes on or holds on to something that stands there, hears nothing.
         self.assertEqual(said(stage(*leaning(0), obstacles=box)), [])
         self.assertEqual(said(stage(r, p+np.arange(len(p))[:, None]*[0., 0., .012], obstacles=box)), [])
