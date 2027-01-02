@@ -312,10 +312,21 @@ def other_faults(args, errors):
             owner.pop(path[-1], None)
     if not Draft202012Validator(FULL).is_valid(partial):
         return []
+    # What was taken out is missing now. A sentence about what leans on it would send the caller the wrong way.
+    gone = []
+    for error in errors:
+        path = list(error.absolute_path)
+        if error.validator == "additionalProperties" or not path:
+            continue
+        if len(path) < 3 and path[0] in ("performers", "objects"):
+            return []
+        gone += ["touches["] if path[0] == "objects" else ["begins in the same place"] if path[0] == "performers" else []
+        if path[1:]:
+            gone.append("".join(f"[{key}]" if isinstance(key, int) else "."*bool(i)+str(key) for i, key in enumerate(path[:-1])))
     try:
         validate(prepared(typed_arguments(partial, FULL), []))
     except ValueError as exc:
-        return str(exc).splitlines()
+        return [line for line in str(exc).splitlines() if not any(place in line for place in gone)]
     return []
 
 
@@ -383,7 +394,8 @@ def _starts(people, _require):
         if "source" in spec:
             here = (spec["source"], spec.get("sourceStart", 0), spec.get("startFrame", 0), str(spec.get("place", {})))
         else:
-            first = placed({k: spec[k] for k in ("place", "poses") if k in spec})["poses"][0].get("pelvis", {})
+            first = {k: spec["poses"][0][k] for k in ("frame", "pelvis") if k in spec["poses"][0]}
+            first = placed(dict({k: spec[k] for k in ("place",) if k in spec}, poses=[first]))["poses"][0].get("pelvis", {})
             if "space" in first:
                 continue
             here = first.get("position", [0., 1., 0.])
@@ -468,6 +480,7 @@ def _touches(args, frames, things, _require, notes=None):
                 return None, ""
 
         who, hand = read_part("who")
+        unknown = who is None
         if kind == "take":
             _take(row, args, where, things, frames, _require, notes)
             if who is not None:
@@ -475,10 +488,13 @@ def _touches(args, frames, things, _require, notes=None):
             continue
         _require("." in row["on"] or row["on"] not in things, f"{where} is on {row['on']!r}, a thing. A hand takes it from a partner with as: take. To lay a hand on it write space {row['on']!r} in a pose.")
         on, place = read_part("on", who)
+        unknown = unknown or on is None
         a, b = row["startFrame"], row["endFrame"]
-        _require(hand.endswith(("-hand", "-foot")), f"{where}.who is {row['who']!r}. A hand or a foot goes to the partner, e.g. {who}.right-hand.")
+        _require(unknown or hand.endswith(("-hand", "-foot")), f"{where}.who is {row['who']!r}. A hand or a foot goes to the partner, e.g. {who}.right-hand.")
         _require(b >= a+2, f"{where} needs endFrame at least 2 after startFrame, got {a} to {b}." + (" A blow stays on for about 3 frames." if kind == "strike" else ""))
         _require(frames is None or b <= frames, f"{where}.endFrame is {b}, the largest allowed value is {frames}.")
+        if unknown:
+            continue                                            # The rest depends on who touches what.
         if KINDS[kind] == "hands":
             _require(place.endswith("hand") and hand.endswith("hand"), f"{where} is a {kind}, which two hands do. on is {row['on']!r}.")
             _require(kind != "shake" or hand == place, f"{where} is a shake between a {hand} and a {place}. People shake the same hand. For hand in hand write as: hold.")
@@ -496,8 +512,6 @@ def _touches(args, frames, things, _require, notes=None):
         reaction = reaction_of(row)
         _require(reaction is None or "direction" not in reaction or math.hypot(*reaction["direction"]) > 1e-6, f"{where}.reaction.direction must not be zero.")
         for side in ((who, hand), (on, place)) if KINDS[kind] == "hands" else ((who, hand),):
-            if side[0] is None:
-                continue
             for c, d, other in busy.get(side, ()):
                 _require(a >= d or c >= b, f"{where} and touches[{other}] both place {'.'.join(side)} between frames {max(a, c)} and {min(b, d)}.")
             busy.setdefault(side, []).append((a, b, i))
@@ -507,6 +521,8 @@ def _touches(args, frames, things, _require, notes=None):
 def _take(row, args, where, things, frames, _require, notes):
     """A thing goes from the hand of one performer into that of another."""
     _require(row["on"] in things, f"{where}.on is {row['on']!r}. Things: {', '.join(things) or 'none'}. A place on a partner is written b.left-shoulder.")
+    if row["on"] not in things:
+        return
     _require(row["who"].endswith("-hand"), f"{where}.who is {row['who']!r}. A hand takes a thing.")
     extra = sorted({"meetAt", "pumps", "tip", "reaction", "offset"} & row.keys())
     for field in extra:

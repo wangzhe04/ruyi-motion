@@ -282,7 +282,7 @@ tool("kimodo_review", "Look at a take. TO JUDGE A MOTION WITH THINGS IN IT write
      "and three quarters from the front on the right, with the real skin (left limbs blue, right orange) and, for a motion_keyframe job or what was joined from one, its obstacles and objects. "
      "A robot or a request with rig gets a 15 point figure. The film is motions/<id>/review.mp4. "
      "Next to it is sheet.png, named as an artifact of the job: 12 frames spread over the film in a grid, each with its source frame number (frame 0 first, sourceFps defaults to 30), "
-     "from both sides. It is for agents that cannot open a video. frames: up to 16 source frames to show instead, as the solver's report names them. Later frames use the last sample. Between samples the nearest wins. "
+     "from both sides. It is for agents that cannot open a video. frames: up to 16 source frames to show instead, as the solver's report names them. After the end of the clip the last one is shown. Between samples of the film the nearest wins. "
      "view picks the right side of the film: front (default, three quarters), side, back, top, or follow, which goes round with the body's heading, smoothed, so a turn does not hide the hands. "
      "view does not apply to video sources and is not needed with views. "
      "jobs/<id>/scene.json of a motion_scene job shows everybody, each in an own colour, with their things: view is then the left half of every cell and another side the right half, "
@@ -600,7 +600,9 @@ def review_window(args, count, *, times=None):
 
 
 def check_sheet_frames(args, count, *, times=None, notes=None):
-    """Select the nearest film sample. A tie goes to the earlier picture."""
+    """Select the nearest film sample. A tie goes to the earlier picture. A frame after the end of the clip is its last one.
+
+    A frame that the clip has and the film does not is refused: another picture under its name would be judged in its place."""
     if "frames" not in args:
         return
     if times is None:
@@ -610,7 +612,7 @@ def check_sheet_frames(args, count, *, times=None, notes=None):
     for n in sorted(set(args["frames"])):
         if not len(times):
             raise ValueError(f"Frame {n} is not in the film. Change start and seconds to include source frames 0 to {count-1}.")
-        if n < first and n < times[0]:
+        if n < first and n < times[0] or n < count and n >= times[-1]+args.get("sourceFps", 30)/film_fps(args):
             raise ValueError(f"Frame {n} is not in the film. It shows frames {first} to {last}. Ask for frames in that range, or change start and seconds.")
         k = min(range(len(times)), key=lambda i: abs(times[i]-n))
         if notes is not None and times[k] != n:
@@ -653,6 +655,11 @@ def review_request(args, notes):
         if motion_views.stills(args):
             motion_views.check_frames(args, count, notes)
         elif not args.get("viewOnly"):
+            long = count/args.get("sourceFps", 30)
+            beyond = [n for n in args["frames"] if len(review_times(args, count)) <= n < count]
+            if beyond and long <= 10 and not {"start", "seconds", "fps", "sourceFps"} & args.keys():
+                args["seconds"] = long
+                notes.append(f"The film shows all {long:g} seconds of the clip, because you asked for frame {beyond[-1]}.")
             check_sheet_frames(args, count, notes=notes)
     motion_views.fit(args, notes)
 
@@ -747,9 +754,8 @@ def call(name, args, meta=None, *, workbench=False, full=False, closed=None):
     args = jobs.expand(args, faults)
     notes, original = [], None
     if isinstance(args, dict):
-        if name in rlink.SUBMIT:
-            from copy import deepcopy
-            original = deepcopy(args)
+        from copy import deepcopy
+        original, args = args if name in rlink.SUBMIT else None, deepcopy(args)
         motion_inputs.guesses(name, args, notes, faults)
         key = args.get("idempotencyKey")
         if valid_key(key) and not motion_inputs.FULL.fullmatch(key):

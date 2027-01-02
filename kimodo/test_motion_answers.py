@@ -55,6 +55,89 @@ class Answers(unittest.TestCase):
         with patch.object(plugin, "dispatch", return_value=status):
             self.assertIn("4.5 cm", plugin.call("kimodo_status", dict(id=self.ident))["verdict"])
 
+    def test_a_walk_goes_along_its_own_line_and_not_along_the_hips(self):
+        n = 60
+        sk = SimpleNamespace(left_foot_joint_idx=[1, 2], right_foot_joint_idx=[3, 4], hip_joint_idx=[5, 6])
+
+        def drift(degrees, slip=0.):
+            """A walk in place: each foot goes back .6 m on the floor and forward in the air. The hips point straight ahead."""
+            xyz, t = np.zeros((n, 7, 3)), np.arange(n//2)/(n//2-1)
+            xyz[:, 5, 0], xyz[:, 6, 0] = -.1, .1
+            way, side = (np.array([f(np.radians(a)) for f in (np.sin, lambda _: 0., np.cos)]) for a in (degrees, degrees+90.))
+            for first, two, out in ((0, [1, 2], slip), (n//2, [3, 4], -slip)):
+                down, up = np.arange(first, first+n//2), np.arange(first+n//2, first+n) % n
+                for joint in two:
+                    xyz[down, joint] = np.outer(.3-.6*t, way)+np.outer(out*t, side)
+                    xyz[up, joint] = np.outer(-.3+.6*t, way)+np.outer(out*(1-t), side)+[0., .1, 0.]
+            data = dict(posed_joints=xyz, root_positions=np.zeros((n, 3)), foot_contacts=np.zeros((n, 4)), local_rot_mats=np.tile(np.eye(3), (n, 7, 1, 1)))
+            return motion_quality.cycle_evidence(data, sk, 30, "inPlace")["sidewaysDriftMetres"]
+        # Recordings of plain walks go 0 to 30 degrees beside the hips, a side step 85.
+        for degrees in (0, 6, 30, 90, 180):
+            with self.subTest(degrees=degrees):
+                self.assertLess(drift(degrees), .001)
+        # Each foot leaves the line to its own side.
+        self.assertAlmostEqual(drift(6, .045), .045, delta=.002)
+
+    def made(self, ident, name, **args):
+        job = self.home/"jobs"/(ident*32)
+        job.mkdir(parents=True)
+        (job/"request.json").write_text(json.dumps(dict(name=name, args=args)))
+        return f"jobs/{job.name}/motion.npz"
+
+    def test_only_a_closed_take_is_judged_as_a_loop(self):
+        from motion_origin import loop_mode
+        bow = self.made("1", "motion_keyframe", poses=[dict(frame=0)])
+        tired = self.made("2", "motion_perform", source=bow)
+        walk = self.made("3", "motion_loop", source=bow, loopMode="travel")
+        proud = self.made("4", "motion_perform", source=self.made("5", "motion_perform", source=walk))
+        self.assertEqual([loop_mode(s) for s in (bow, tired, walk, proud, "inbox/a.npz")], [None, None, "travel", "travel", None])
+        # A performer of a looped scene, whose own request has no mode.
+        scene = self.home/"jobs"/("3"*32)
+        (scene/"scene.json").write_text(json.dumps(dict(performers=[dict(name="a")])))
+        (scene/"01").mkdir()
+        self.assertEqual(loop_mode(f"jobs/{'3'*32}/01/motion.npz"), "travel")
+        # The verdict of a performance on a loop stands beside its receipt, not in the field that makes a file play as a loop.
+        even = dict(mode="travel", rootGapMetres=0., footGapMetres=0., rotationGapDegrees=0., sidewaysDriftMetres=.01)
+        said = plugin.motion_inputs.answer(dict(id=self.ident, state="done", result=dict(loopCheck=even), rlink=dict(operation="motion_perform")))
+        self.assertIn("Passed.", said["verdict"])
+
+    def test_a_walk_that_goes_forward_is_measured_as_one(self):
+        from compose import skeleton
+        sk = skeleton(77)
+        n = 40
+        xyz = np.zeros((n, 77, 3))
+        xyz[:, sk.hip_joint_idx[1], 0] = .1
+        xyz[:, :, 2] += np.linspace(0, 1.2, n)[:, None]
+        data = dict(posed_joints=xyz, root_positions=xyz[:, 0], foot_contacts=np.zeros((n, 4)), local_rot_mats=np.tile(np.eye(3), (n, 77, 1, 1)))
+        with patch("motion_craft.review", return_value={}), patch("motion_craft.accents", return_value=[]), patch("motion_craft.finish", return_value={}):
+            loop = motion_quality.analyze_tracks(data, sk, 30, dict(source="inbox/a.npz", craft=dict(types=["loop"])), 0)["loop"]
+        self.assertEqual((loop["mode"], loop["poseGapMetres"]), ("travel", 0.))
+
+    def test_a_malformed_scene_gets_no_faults_of_its_own_making(self):
+        def told(**change):
+            args = dict(performers=dict(a=dict(place=dict(position=[0, 0, -.5]), poses=[dict(frame=0), dict(frame=60)]),
+                                        b=dict(place=dict(position=[0, 0, .5], yawDegrees=180), poses=[dict(frame=0), dict(frame=60)])),
+                        touches=[dict(who="a.right-hand", on="b.right-hand", startFrame=10, endFrame=40, **{"as": "shake"})])
+            for path, value in change.items():
+                *way, last = path.split("__")
+                row = args
+                for key in way:
+                    row = row[int(key) if key.isdigit() else key]
+                row[last] = value
+            with self.assertRaises(ValueError) as caught:
+                plugin.call("motion_scene", args)
+            return str(caught.exception).splitlines()
+        self.submit.side_effect = lambda name, sent, *rest: motion_cast.validate(sent)
+        self.assertEqual(len(told(performers__a=7)), 1)
+        line, = told(performers__a__place=dict(position=[0, 0]))
+        self.assertIn("place.position", line)
+        line, = told(touches__0__as="wave")
+        self.assertIn("touches[0].as", line)
+        line, = told(touches__0__who="c.right-hand")
+        self.assertIn("no performer 'c'", line)
+        line, = told(performers__a__poses=[dict(frame=0, leftHand=dict(position=[0, "rim", 0]))])
+        self.assertIn("names a place of a kit", line)
+
     def test_all_scene_faults(self):
         poses = [dict(frame=i*10, way=way) for i, way in enumerate(("stand", "bend", "squat", "stand"))]
         args = dict(performers=dict(d=dict(poses=poses), b=dict(poses=[dict(frame=0, head=dict(lookAt="envelope"))])),
@@ -94,10 +177,13 @@ class Answers(unittest.TestCase):
         rows, depths = motion_readback.clearance(tracks, SK, [dict(stool, soft=.04)], report_soft=True)
         self.assertFalse(rows)
         self.assertAlmostEqual(depths["stool"], .032, delta=.002)
+        # Who rests on a hard stool is as deep in it: there soft changes nothing, and is not to blame.
+        standing = [dict(frame=0, support=["left-foot@stool", "right-foot@stool"])]
+        self.assertEqual(motion_readback.clearance(tracks, SK, [dict(stool, soft=.04)], standing, report_soft=True), ([], {}))
         status = dict(id=self.ident, state="done", result=dict(keys=dict(passed=True), softDepths=depths))
         with patch.object(plugin, "dispatch", return_value=status):
             reply = plugin.call("kimodo_status", dict(id=self.ident))
-        self.assertEqual(reply["soft"], "He sinks 3.2 cm into the stool because you wrote soft.")
+        self.assertEqual(reply["soft"], "The body sinks 3.2 cm into the stool because you wrote soft.")
         self.assertIn("Passed", reply["verdict"])
 
     def test_finished_bend(self):
@@ -157,6 +243,22 @@ class Answers(unittest.TestCase):
         self.assertEqual(pose["leftHand"], dict(position=hand["position"],palm=hand["palm"]))
         self.assertIn("wristDegrees", str(reply["readAs"]))
 
+    def test_one_sentence_for_all_poses_and_the_request_of_the_caller_stays_as_it_is(self):
+        hand = dict(position=[.2, .9, .2], palm=[-1, .2, .1], wristDegrees=-5)
+        args = dict(poses=[dict(frame=10*i, leftHand=hand) for i in range(12)])
+        before = json.dumps(args)
+        said = plugin.call("motion_keyframe", args)["readAs"]
+        self.assertEqual(len(said), 1)
+        self.assertIn("poses[11].leftHand", said[0])
+        self.assertEqual(json.dumps(args), before)
+        self.submit.reset_mock()
+        with self.assertRaises(ValueError) as caught:
+            plugin.call("motion_scene", dict(performers={key: dict(place=dict(position=[0, 0, z]), poses=[dict(frame=10*i, way="auto") for i in range(12)]) for key, z in (("a", 0), ("b", 1))}))
+        self.assertEqual(len(str(caught.exception).splitlines()), 1)
+
+    def test_a_plan_for_one_person_of_a_scene(self):
+        plugin.call("motion_plan", dict(poses=[dict(frame=0, support=[], head=dict(lookAt="courier.head"))]))
+
     def test_take(self):
         poses = [dict(frame=i, leftHand=dict(position=[0,1,.2],fingers="open")) for i in (0,108,112)]
         args = dict(frames=140, performers=dict(a=dict(poses=poses), b=dict(place=dict(position=[0,0,1]),poses=[dict(frame=0)])),
@@ -192,6 +294,21 @@ class Answers(unittest.TestCase):
         self.assertEqual((len(sent["frames"]),sent["frames"][-1]), (9,180))
         for field in ("motion.npz","180","36"):
             self.assertIn(field, str(reply["readAs"]))
+
+    def test_a_frame_of_the_clip_is_never_replaced_by_another(self):
+        (self.job/"motion.npz").touch()
+        (self.job/"edit.json").write_text('{"frames":300}')
+        reply = plugin.call("kimodo_review", dict(source=self.source, frames=[10, 258]))
+        sent = self.submit.call_args.args[1]
+        self.assertEqual((sent["seconds"], sent["frames"]), (10, [10, 258]))
+        self.assertIn("258", str(reply["readAs"]))
+        # Where the caller chose the film, or the clip is longer than any film, the caller decides.
+        (self.job/"edit.json").write_text('{"frames":301}')
+        for more in (dict(), dict(seconds=2)):
+            with self.assertRaisesRegex(ValueError, "Frame 258 is not in the film"):
+                plugin.call("kimodo_review", dict(source=self.source, frames=[10, 258], **more))
+        plugin.call("kimodo_review", dict(source=self.source, frames=[258], start=8, seconds=1))
+        self.assertEqual(self.submit.call_args.args[1]["frames"], [258])
 
     def test_scene_sheet_fits(self):
         (self.job/"scene.json").write_text('{"frames":181}')

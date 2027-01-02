@@ -2,6 +2,8 @@
 
 A quick look with round limbs finds the moments that matter. Only there the skin itself is asked, which costs more.
 """
+import copy
+
 import numpy as np
 
 import motion_rules as rules
@@ -391,7 +393,11 @@ def measure(tracks, sk, obstacles, lines, runs, poses=(), objects=None, *, homes
                     if np.isfinite(allowed[frame[i]]) and (beyond or deep > max(allowed[frame[i]], depth[i])):
                         depth[i], spot[i], owner[i], back[i], out[i] = max(deep, depth[i]), place, name, way, beyond
             if report_soft and solid.soft:
-                free = np.isfinite(allowed[frame]) & ~out
+                # Flesh gives way on a hard seat as well. Only what goes deeper comes from soft.
+                hard = copy.copy(solid)
+                hard.soft = 0.
+                bare = allowance(n, hard, part, rests, fists, touches, scale, told)
+                free = np.isfinite(allowed[frame]) & ~out & (depth > bare[frame])
                 deepest = float(depth[free].max(initial=0.))
                 if deepest > max(.02, sinks.get(solid.name, 0.)):
                     sinks[solid.name] = deepest

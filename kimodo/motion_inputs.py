@@ -75,6 +75,7 @@ def craft(spec, path, said):
 def controls(args, said, prefix="", *, scene=False):
     from difflib import get_close_matches
     from motion_plan import ROLES
+    palms, looks = {}, []
     for i, pose in rows(args.get("poses")):
         path = f"{prefix}poses[{i}]"
         role = pose.get("role")
@@ -92,18 +93,23 @@ def controls(args, said, prefix="", *, scene=False):
                 if dropped:
                     for field in dropped:
                         del hand[field]
-                    said.append(f"Used {path}.{name}.palm and left out {', '.join(dropped)}.")
+                    palms.setdefault(", ".join(dropped), []).append(f"{path}.{name}")
         head = pose.get("head")
         if scene and isinstance(head, dict) and "lookAt" in head and head.keys() & {"yawDegrees", "pitchDegrees"}:
             head.pop("yawDegrees", None)
             head.pop("pitchDegrees", None)
-            said.append(f"Used {path}.head.lookAt and left out yaw and pitch. Roll stays.")
+            looks.append(f"{path}.head")
+    for dropped, where in palms.items():
+        said.append(f"Used palm and left out {dropped} in {', '.join(where)}.")
+    if looks:
+        said.append(f"Used lookAt and left out yaw and pitch in {', '.join(looks)}. Roll stays.")
 
 
 def guesses(name, args, said, faults):
     if name in ("motion_keyframe", "motion_plan"):
         controls(args, said)
     elif name == "motion_scene" and isinstance(args.get("performers"), dict):
+        ways = []
         for who, person in args["performers"].items():
             if not isinstance(person, dict):
                 continue
@@ -112,7 +118,9 @@ def guesses(name, args, said, faults):
             for i, pose in rows(person.get("poses")):
                 if "way" in pose:
                     del pose["way"]
-                    faults.append(f"{prefix}poses[{i}].way is not for scenes. Write pelvis.position, spine.leanDegrees and foot positions instead.")
+                    ways.append(f"{prefix}poses[{i}].way")
+        if ways:
+            faults.append(f"way is not for scenes. Write pelvis.position, spine.leanDegrees and foot positions instead of {', '.join(ways)}.")
     elif name == "motion_compose":
         for i, clip in rows(args.get("clips")):
             if type(clip.get("repeat")) in (int, float) and clip["repeat"] == 1:
@@ -136,6 +144,8 @@ def plan_shapes(args, contract):
             continue
         if path[0] == "poses" and len(path) == 3 and path[2] in ("pelvis", "leftHand", "rightHand", "leftFoot", "rightFoot", "hit"):
             continue
+        if path[-1] == "lookAt" and isinstance(error.instance, str):
+            continue                                            # For one person of a scene it names a place on the partner.
         required = path[0] in ("speech", "tempo", "kits") and error.validator == "required"
         if required or error.validator in ("type", "anyOf", "minItems", "maxItems"):
             faults.append(explain(error))
@@ -161,7 +171,7 @@ def answer(status, full=None):
     intro = {}
     if "versions" in result and "verdict" in result:
         intro.update(verdict=result["verdict"], versions=result["versions"])
-    loop = result.get("loop")
+    loop = result.get("loop") or result.get("loopCheck")
     if not isinstance(loop, dict):
         loop = {}
     evidence = loop.get("after", loop)
@@ -186,7 +196,7 @@ def answer(status, full=None):
                 intro["advice"] = "Further edits are optional."
         intro = dict(verdict=verdict, **intro)
     if depths := result.get("softDepths"):
-        intro["soft"] = " ".join(f"He sinks {depth*100:.1f} cm into the {name} because you wrote soft." for name, depth in depths.items())
+        intro["soft"] = " ".join(f"The body sinks {depth*100:.1f} cm into the {name} because you wrote soft." for name, depth in depths.items())
     if notes := result.get("idleHands"):
         intro["posture"] = " ".join(note["text"]+" "+note["fix"] for note in notes)
     if result.get("readAs") and "readAs" not in status:
