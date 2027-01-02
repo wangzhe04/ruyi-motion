@@ -784,7 +784,9 @@ def upright(args):
     agents write .985 to 1.0. uprightReport tells where. Who stands has both feet on the ground and does not bend over. In steps that somebody wrote foot by foot
     the other foot would come off, and both ends of a turn on the spot keep their height, or the body bobs between its short steps.
     A stand of the engine is one, too: a preset, or a first pose that says nothing of the pelvis. Its row gets `standing`, metres above the ground. Every
-    raised row says in `lifted` by how much, and where a planted foot needs it the solver takes that back. What the engine has put between the poses, as the weight that changes legs in a speech, goes up by as much as they do."""
+    raised row says in `lifted` by how much, and where a planted foot needs it the solver takes that back. What the engine has put between the poses, as the weight that changes legs in a speech, goes up by as much as they do.
+    A pelvis at a place of a kit counts like a written one. Only seat-approach and seat-stand, where somebody stands before a chair, have a height like that, and the seat
+    of the pickup, 1.005: with pelvis@seat in support it stays, without it goes up by 3 mm."""
     if motion_rules.rule() < 64 or "base" in args or args.get("layers", {}).get("upright") is False:
         return args
     import motion_keys_solve as solver
