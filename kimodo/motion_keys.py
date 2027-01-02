@@ -1012,7 +1012,7 @@ def keyframe(job, args, progress, *, close=None):
     with timed(progress, "exportMs"):
         save_kimodo_npz(str(job / "motion.npz"), motion)
     values = arrays(job / "motion.npz")
-    readout = {}
+    readout = dict(written=original["poses"])                     # The ways fill in what nobody wrote, and the summary says which is which.
     if args.get("draft"):
         keys = drafted(args, solver.replay(values, sk), sk, ways)
     else:
@@ -1057,6 +1057,7 @@ def keyframe(job, args, progress, *, close=None):
                   rootMotion=args.get("rootMotion", "travel"), unreal=unreal,
                   metrics=evidence(values, sk, ground=ground, contact_source="authored_and_measured"),
                   profile=motion_profile(values, sk, FPS), keys=keys)
+    readout.pop("written", None)
     report.update(readout)
     if "between" in args and not keys.get("draft"):
         # A between-pose pass can replace the motion after assessment. Read only the delivered tracks.
@@ -1066,7 +1067,7 @@ def keyframe(job, args, progress, *, close=None):
         stage = of_request(args, solver.replay(values, sk), sk, keys.get("parts"))
         import motion_findings
         motion_findings.finished(report, args, stage, keys)
-        if summary := motion_summary.measure(stage, keys, motion_landings.measure(stage)):
+        if summary := motion_summary.measure(stage, keys, motion_landings.measure(stage), original["poses"]):
             report["measured"] = summary
     if hands := hand_windows(stepped, keys["contacts"], values, sk):
         report["hands"] = hands
@@ -1626,7 +1627,7 @@ def interaction(args, tracks, sk, base, keys, details=None, *, readout=None):
             motion_findings.finished(readout, args, stage, keys)
         if readout is not None and measured is not ...:
             import motion_summary
-            if summary := motion_summary.measure(stage, keys, measured):
+            if summary := motion_summary.measure(stage, keys, measured, readout.get("written")):
                 readout["measured"] = summary
     return judged
 

@@ -1,5 +1,12 @@
-"""Short agent readback. Workers measure geometry. Status only formats existing evidence."""
+"""Short agent readback. Workers measure geometry. Status only formats existing evidence.
+
+The checks of a take look at the body. Whether it is the movement that was asked for, only the reader can say, so the lines tell
+what happened in words that can be held against the request, and first of all what the engine chose where nobody wrote anything.
+"""
 import math
+
+WORDS = 170                     # of all lines together
+BENT = 30                       # degrees of the back that are worth a line
 
 
 def contacts(keys, fps):
@@ -33,11 +40,127 @@ def contacts(keys, fps):
                 frames, verb = row.get(count), "touched"
             if frames:
                 seconds = f"{frames/fps:.2f}".rstrip("0").rstrip(".")
-                yield f"The {part.replace('-', ' ')} {verb} the {target.replace('-', ' ')} for {seconds} s."
+                yield f"The {part.replace('-', ' ')} {verb} the {target.replace('-', ' ')} for {seconds} s, frames {a} to {b-1}."
 
 
-def describe(keys, fps, start, end, yaw, feet, endings):
-    lines = []
+def checked(task):
+    """Which of the author's own checks held, by the names the author gave."""
+    held, missed = [], []
+    for field, rows in task.get("checks", {}).items():
+        for row in rows:
+            if not isinstance(row, dict) or "passed" not in row:
+                continue
+            who = " on ".join(str(row[k]) for k in ("joint", "part", "name", "object", "solid", "surface") if row.get(k))
+            when = f" at frame {row['frame']}" if field in ("places", "facing") and "frame" in row else ""
+            (held if row["passed"] else missed).append(" ".join(f"{field} {who}{when}".split()))
+    if held or missed:
+        several = lambda rows: ", ".join(rows[:6])+(f" and {len(rows)-6} more" if len(rows) > 6 else "")  # noqa: E731
+        yield f"Of your taskChecks {len(held)} of {len(held)+len(missed)} held"+(f". Missed: {several(missed)}." if missed else f": {several(held)}.")
+
+
+def back(stage, written):
+    """The longest look at the back: how far it is bent from upright, when, and whether the author said so."""
+    import numpy as np
+    line = stage.joint("Neck1")-stage.root
+    line = line/np.linalg.norm(line, axis=1, keepdims=True)
+    bent = np.degrees(np.arccos(np.clip(line[:, 1], -1, 1)))
+    peak = int(bent.argmax())
+    if bent[peak] < BENT:
+        return
+    near = bent >= bent[peak]-8
+    a, b = peak, peak
+    while a and near[a-1]:
+        a -= 1
+    while b+1 < stage.n and near[b+1]:
+        b += 1
+    front, left = stage.turn("Hips")[peak, :, 2], stage.turn("Hips")[peak, :, 0]
+    flat = lambda v: np.array([v[0], v[2]])/max(1e-6, float(np.hypot(v[0], v[2])))  # noqa: E731
+    # With the pelvis tipped over, its own front points down. The side stays level.
+    ahead = np.array([-flat(left)[1], flat(left)[0]])
+    ahead = ahead if ahead @ flat(front) >= 0 or abs(front[1]) > .8 else -ahead
+    way = {"forward": flat(line[peak]) @ ahead, "backward": -(flat(line[peak]) @ ahead), "to the left": flat(line[peak]) @ flat(left), "to the right": -(flat(line[peak]) @ flat(left))}
+    text = f"bent {bent[peak]:.0f} degrees {max(way, key=way.get)}"
+    poses = [pose for pose in written if a <= pose["frame"] <= b] or [
+        pose for pose in (next((p for p in reversed(written) if p["frame"] <= peak), None), next((p for p in written if p["frame"] > peak), None)) if pose]
+    said = any("pose" in pose or "leanDegrees" in pose.get("spine", {}) or "pitchDegrees" in pose.get("pelvis", {}) for pose in poses)
+    hip, knee, foot = (stage.joint("Left"+name)[peak] for name in ("Leg", "Shin", "Foot"))
+    fold = 180-float(np.degrees(np.arccos(np.clip((hip-knee) @ (foot-knee)/np.linalg.norm(hip-knee)/np.linalg.norm(foot-knee), -1, 1))))
+    knees = f" and the knees {fold:.0f}" if fold >= 40 else ""
+    frames = f"from frame {a} to {b}" if b > a else f"at frame {a}"
+    yield (f"The back is {text}{knees} {frames}." if said or "base" in (stage.args or {}) else
+           f"You left the trunk to me: the back is {text}{knees} {frames}.")
+
+
+def seats(stage):
+    """How high somebody sits and how deep the skin is in the seat."""
+    import numpy as np
+    import motion_skin
+    known = {}
+    for pose, after in zip(stage.poses, [*stage.poses[1:], None]):
+        for text in pose.get("support", ()):
+            part, _, place = text.partition("@")
+            if part == "pelvis" and place:
+                known.setdefault(place, []).append((pose["frame"], min(stage.n, after["frame"] if after else stage.n)))
+    for place, spans in known.items():
+        data = motion_skin.body()
+        under = np.isin(data["owner"], [data["names"].index(name) for name in ("Hips", "LeftLeg", "RightLeg")])
+        deep, top = 0., None
+        for solid in stage.placed:
+            if solid.ghost or place not in (solid.name, solid.carrier):
+                continue
+            way = stage.placed.way(solid, stage.n)
+            for frame in sorted({f for a, b in spans for f in (a, (a+b-1)//2, b-1) if f < stage.n}):
+                skin = stage.skin(frame)[under]
+                local = skin if way is None else (skin-way[1][frame]) @ way[0][frame]
+                deep = max(deep, -float(solid.distance(local).min()))
+                top = float(solid.bounds[1][1]) if way is None else None
+        if top is not None:
+            yield f"They sit on the {place}, {top-stage.ground:.2f} m high, and sink {100*deep:.1f} cm into it."
+
+
+def returned(stage, written):
+    """Is the last pose the first one again? A take that is joined to itself or to a stand shows it."""
+    import numpy as np
+    away = np.linalg.norm(stage.xyz[-1]-stage.xyz[0], axis=1)
+    hips, joint = float(away[0]), int(away.argmax())
+    if hips > .5 or stage.n < 3:
+        return                                                  # The path says where they went.
+    gap, name = float(away[joint]), _plain(stage.names[joint])
+    what = lambda pose: {k: v for k, v in pose.items() if k not in ("frame", "name", "role", "purpose", "ease", "holdFrames", "support")}  # noqa: E731
+    alike = len(written) > 1 and what(written[0]) == what(written[-1])
+    if gap < .005:
+        yield "The last pose is the first again."
+    elif alike or gap < .1:
+        yield (f"The last pose is {100*gap:.1f} cm away from the first ({name}), hips {100*hips:.1f} cm"
+               + (", although both are written alike." if alike else "."))
+    else:
+        yield f"The last pose is another than the first: the {name} is {100*gap:.0f} cm away from where it began."
+
+
+def _plain(name):
+    """leftHandThumb3 of the skeleton as people say it."""
+    side = next((side for side in ("Left", "Right") if name.startswith(side)), "")
+    part = name[len(side):]
+    words = dict(Hips="hips", Leg="hip", Shin="knee", Arm="shoulder", ForeArm="elbow", Head="head", HeadEnd="head", Jaw="head", Eye="head")
+    word = "hand" if part.startswith("Hand") else "foot" if part.startswith(("Foot", "Toe")) else words.get(part, "trunk")
+    return f"{side.lower()} {word}".strip() if word not in ("head", "trunk") else word
+
+
+def free(stage, keys):
+    """Hands that hold and touch nothing in the whole take."""
+    busy = {hold[1] for hold in stage.holds()}
+    busy |= {row["joint"] for row in keys.get("contacts", ()) if row.get("object") not in (None, "world")}
+    task = keys.get("task", {}).get("checks", {})
+    for rows in (task.get("touches", ()), task.get("bodyTouches", ()), keys.get("surfaceChecks", {}).get("checks", ())):
+        busy |= {row.get("joint") or row.get("part") for row in rows}
+    hands = [side for side in ("left", "right") if side+"-hand" not in busy]
+    if len(hands) == 1:
+        yield f"The {hands[0]} hand holds and touches nothing."
+
+
+def describe(keys, fps, start, end, yaw, feet, endings, first=(), then=()):
+    """Lines for the reader, the ones that decide first. Beyond WORDS the later ones are left out."""
+    lines = list(first)
     if start is not None:
         dx, dz = end[0]-start[0], end[2]-start[2]
         distance = math.hypot(dx, dz)
@@ -52,15 +175,16 @@ def describe(keys, fps, start, end, yaw, feet, endings):
     if feet:
         sequence = ", ".join(feet) if len(feet) <= 12 else f"{feet.count('left')} left and {feet.count('right')} right, {feet[0]} first"
         lines.append(f"Footfalls ({len(feet)}) were {sequence}.")
+    steps = lines.pop() if feet else None
     touches = list(contacts(keys, fps))
-    lines += touches[:1]+endings+touches[1:]
+    lines += touches[:1]+endings+touches[1:]+[*then]+([steps] if steps else [])+list(checked(keys.get("task", {})))
     words, result = 0, []
     for line in lines:
         count = len(line.split())
-        if words+count <= 80:
+        if words+count <= WORDS:
             result.append(line)
             words += count
-    return " ".join(result)
+    return result
 
 
 def thigh_gaps(solid, turn, shift, thighs):
@@ -81,7 +205,7 @@ def thigh_gaps(solid, turn, shift, thighs):
     return gaps
 
 
-def ending(name, position, surfaces, gaps):
+def ending(name, position, surfaces, gaps, tilt=0.):
     on = ""
     if gaps and any(-.005 <= gap <= .005 for gap in gaps):
         if all(-.005 <= gap <= .005 for gap in gaps):
@@ -95,7 +219,7 @@ def ending(name, position, surfaces, gaps):
     elif surfaces:
         on = " on "+" and ".join(surfaces)
     xyz = ", ".join(f"{v:.2f}" for v in position)
-    return f"The {name} ends{on} at ({xyz}) m."
+    return f"The {name} ends{on} at ({xyz}) m"+(f", tilted {tilt:.0f} degrees." if tilt >= 3 else ".")
 
 
 def objects(stage):
@@ -105,7 +229,7 @@ def objects(stage):
     parts = [s for s in stage.placed if not s.ghost and s.shape in ("box", "cylinder")]
     sections = {s: section(stage, s) for s in parts} if stage.moving else {}
     thighs = None
-    for name, (_, positions) in stage.moving.items():
+    for name, (turns, positions) in stage.moving.items():
         surfaces, gaps = [], []
         for solid, item in sections.items():
             if solid.carrier != name:
@@ -123,15 +247,18 @@ def objects(stage):
             turn, shift = stage.placed.way(solid, stage.n)
             current = thigh_gaps(solid, turn[-1], shift[-1], thighs)
             gaps = np.minimum(gaps, current).tolist() if gaps else current
-        yield ending(name, positions[-1], list(dict.fromkeys(surfaces)), gaps)
+        yield ending(name, positions[-1], list(dict.fromkeys(surfaces)), gaps, math.degrees(math.acos(max(-1., min(1., float(turns[-1][1, 1]))))))
 
 
-def measure(stage, keys, measured):
+def measure(stage, keys, measured, written=None):
+    """written are the poses as the author sent them. Those of the stage have what the engine filled in."""
     from motion_around import FPS
+    written = stage.poses if written is None else written
     front, left = stage.turned[0, 0, :, 2], stage.turned[0, 0, :, 0]
     yaw = math.atan2(front[0], front[2]) if abs(front[1]) <= .8 else math.atan2(-left[2], left[0])
     feet = [e["foot"] for e in measured.events if e["focus"] in ("travel", "level", "turn", "adjust")] if measured else []
-    return describe(keys, FPS, stage.root[0], stage.root[-1], math.degrees(yaw), feet, list(objects(stage)))
+    return describe(keys, FPS, stage.root[0], stage.root[-1], math.degrees(yaw), feet, list(objects(stage)),
+                    [*back(stage, written), *seats(stage), *returned(stage, written)], [*free(stage, keys)])
 
 
 def answer(status, jobs, view=None):
@@ -147,12 +274,16 @@ def answer(status, jobs, view=None):
                   and keys.get("surfaceChecks", {}).get("passed") is not False
                   and not any(c.get("status") == "failed" for c in status.get("rlink", {}).get("checks", ())))
         if passed:
-            intro["verdict"] = f"Passed. Hand in FINAL {ident}"
+            # Balance is judged beside the checks. It is only named where nothing was found.
+            steady = (keys.get("interaction") or {}).get("scores", {}).get("support") == 100
+            intro["verdict"] = (f"The body is sound: reach, feet, {'balance, ' if steady else ''}nothing gone through (FINAL {ident}). Not checked: whether this is what was asked. "
+                                "Compare the lines below with the request, then hand it in or change it.")
         measured = result.get("measured") or describe(keys, result.get("fps", 30), None, None, 0, [], [])
         if measured:
             intro["measured"] = measured
         if "verdict" in intro:
-            intro["advice"] = "Further edits are optional."
+            more = [" ".join(str(row[k]) for k in ("text", "fix") if row.get(k)) for row in (keys.get("interaction") or {}).get("worst", ())[:2]]
+            intro["advice"] = "Not needed if the lines fit: "+" ".join(more) if more else "Nothing else was found that would make it look better."
     if ident in jobs.ids:
         intro["shortId"] = jobs.short(ident)
     if view:
