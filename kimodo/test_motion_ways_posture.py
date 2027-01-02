@@ -99,7 +99,7 @@ def lifting(high=.2, far=.35, way="squat", **more):
 
 
 class Squat(KeyTests):
-    """74 recorded people who got a hand to between 20 and 50 cm in a deep squat leaned by 36 degrees in the middle and by 52 at most in nine of ten."""
+    """74 recorded people who got a hand to between 20 and 50 cm in a deep squat leaned by 36 degrees in the middle and by 53 at most in nine of ten."""
 
     def trunk(self, tracks, frame=50):
         """Degrees of the line from hips to neck from upright, and of the knees."""
