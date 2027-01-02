@@ -70,6 +70,33 @@ class UprightTests(KeyTests):
         args["poses"][2]["support"] = BOTH
         self.assertEqual(high(args), [.99, .985, .99, 1.008])
 
+    def test_the_stands_of_the_engine(self):
+        """A preset and a first pose without a pelvis. Nobody wrote a height there, so the receipt has nothing to say."""
+        for first in (dict(), dict(pose=dict(preset="stand")), dict(pose=dict(preset="relaxed"))):
+            with self.subTest(first=first):
+                args = dict(frames=30, layers=dict(alive=0), poses=[dict(frame=0, support=BOTH, **first), dict(frame=20, support=BOTH)])
+                result, saved, tracks = self.author(**args)
+                self.assertNotIn("upright", result["keys"])
+                self.assertGreater(tracks["root_positions"][10, 1], 1.0025)
+                self.assertTrue(motion_keys.verify(saved, args, result, new=True)["passed"])
+                with rules.by(63):
+                    self.assertLess(self.author(**args)[2]["root_positions"][10, 1], 1.0001)
+
+    def test_gestures_of_a_speech_keep_their_own_small_movements(self):
+        """The engine puts them between the poses, a few millimetres below the height of the stand. They go up with it and are not levelled."""
+        args = stand(frames=(0, 100))
+        args["poses"][1:1] = [dict(frame=f, auto=True, support=BOTH, pelvis=dict(position=[.02, y, 0])) for f, y in ((30, .996), (60, .97))]
+        self.assertEqual(high(args), [1.008, 1.004, .978, 1.008])
+
+    def test_what_was_added_goes_first_where_a_foot_needs_it(self):
+        args = stand(.985)
+        row = motion_keys.upright(args)["poses"][0]
+        self.assertAlmostEqual(row["lifted"], .023)
+
+    def test_a_kick_gets_no_straighter(self):
+        """Only a leg that stands does. The one in the air would flick."""
+        self.assertEqual([round(float(v), 4) for v in (*solver.straight(0., 0.), *solver.straight(0., 1.))], [.99, .985, .998, .995])
+
     def test_ground_and_size(self):
         small = dict(stand(.3+.7), groundMetres=.3, characterScale=.7)
         low = motion_keys.upright(motion_keys.fit(small))

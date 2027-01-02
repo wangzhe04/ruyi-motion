@@ -154,6 +154,7 @@ class _Path:
         import numpy as np
         self.frames = np.array([p["frame"] for p in rows])
         self.at, self.yaw = np.array([p["pelvis"]["position"] for p in rows], float), np.array(yaws, float)
+        self.lifted = [p.get("lifted", 0.) for p in rows]
         way = np.diff(self.at[:, [0, 2]], axis=0)
         self.far, self.turned = np.hypot(*way.T), np.abs(np.diff(self.yaw))
         self.distance = float(self.far.sum())
@@ -623,7 +624,9 @@ def _tracks(scene, path, where, stances, swings, closing):
         front = len(pitch) if "lift" not in stance else max(stance["flat"]+1, 2*len(pitch)//5)
         span = slice(stance["land"], stance["land"]+front)
         asked[span] = np.maximum(asked[span], standing(s, stance, pitch)[:front])
-    drop = np.minimum(_bob(asked, low, high, end), MAX_DROP)
+    # What the height of who stands upright has added may go again.
+    spare = np.interp(np.arange(count)+first, path.frames, path.lifted)
+    drop = np.minimum(_bob(asked, low, high, end), MAX_DROP+spare)
     for s, stance, pitch in rows:
         if stance.get("roll", 0.) <= 0 or stance["pitch"] < 0:
             continue
@@ -643,9 +646,9 @@ def _tracks(scene, path, where, stances, swings, closing):
     for s, track in feet.items():
         asked = np.maximum(asked, need(s, np.arange(count), *track[:, :3].T, track[:, 4]))
     drop = _bob(asked, low, high, end)
-    lowered = np.minimum(drop, MAX_DROP)
+    lowered = np.minimum(drop, MAX_DROP+spare)
     p[:, 1] -= lowered
-    return dict(pelvis=p, heading=yaw+sweep, feet=feet, twist=-1.7*sweep, lowered=lowered, deepest=float(drop.max()))
+    return dict(pelvis=p, heading=yaw+sweep, feet=feet, twist=-1.7*sweep, lowered=lowered, deepest=float((drop-spare).max()))
 
 
 def _rhythm(path, swings, end, closing):

@@ -782,45 +782,72 @@ STANDING, ABOUT = 1.008, (.985, 1.0075)        # pelvis heights of the reference
 def upright(args):
     """The request in reference size with the height of people who stand upright. The manual used to say 1.0 for it, which bends the knees by 17 degrees, and
     agents write .985 to 1.0. uprightReport tells where. Who stands has both feet on the ground and does not bend over. In steps that somebody wrote foot by foot
-    the other foot would come off, and both ends of a turn on the spot keep their height, or the body bobs between its short steps."""
+    the other foot would come off, and both ends of a turn on the spot keep their height, or the body bobs between its short steps.
+    A stand of the engine is one, too: a preset, or a first pose that says nothing of the pelvis. Its row gets `standing`, metres above the ground. Every
+    raised row says in `lifted` by how much, and where a planted foot needs it the solver takes that back. What the engine has put between the poses, as the weight that changes legs in a speech, goes up by as much as they do."""
     if motion_rules.rule() < 64 or "base" in args or args.get("layers", {}).get("upright") is False:
         return args
-    ground, tilt, feet, parts, yaw, more = args.get("groundMetres", 0.), {}, {}, None, 0., {}
+    import motion_keys_solve as solver
+    rows, ground, tilt, feet, parts, yaw, more, ups = args["poses"], args.get("groundMetres", 0.), {}, {}, None, 0., {}, []
     flights = [(row["startFrame"], row["endFrame"]) for row in args.get("ballistic", ())]
-    for i, pose in enumerate(args["poses"]):
-        pelvis, moved, lent = pose.get("pelvis", {}), args["poses"][i-1].get("move") if i else None, pose.get("pose", {})
+    turns = [i for i, pose in enumerate(rows) if "turn" in (pose.get("move"), i and rows[i-1].get("move"))]
+    for i, pose in enumerate(rows):
+        pelvis, lent = pose.get("pelvis", {}), pose.get("pose", {} if i else dict(preset="stand"))
         if lent:
             tilt = {} if lent.get("preset") in ("stand", "relaxed") else dict(pitchDegrees=90.)
-        if lent or moved:
+        if lent or rows[i-1].get("move"):
             feet = {}
         tilt = {**tilt, **{key: abs(row[key]) for row in (pelvis, pose.get("spine", {})) for key in ("pitchDegrees", "rollDegrees", "leanDegrees", "sideDegrees") if key in row}}
         yaw = pelvis.get("yawDegrees", yaw)
         feet = {**feet, **{side: foot["position"] for side in ("left", "right") if "position" in (foot := pose.get(side+"Foot", {})) and foot.get("space", "world") == "world"}}
         parts = [part.split("@")[0] for part in pose["support"]] if "support" in pose else parts
-        high = pelvis["position"][1]-ground if "position" in pelvis else 0.
-        if not ABOUT[0]-1e-6 <= high <= ABOUT[1]+1e-6:
+        high = (pelvis["position"][1]-ground if "position" in pelvis else solver.preset(lent["preset"])["height"] if "preset" in lent and "anchor" not in pelvis else 0.)
+        if "auto" in pose or not ABOUT[0]-1e-6 <= high <= ABOUT[1]+1e-6:
             continue
         more[i] = 0.
-        if ("turn" not in (pose.get("move"), moved) and max(tilt.values(), default=0.) <= 20 and all(place[1]-ground < .03 for place in feet.values())
+        if (i not in turns and max(tilt.values(), default=0.) <= 20 and all(place[1]-ground < .03 for place in feet.values())
                 and (parts is None or {"left-foot", "right-foot"} <= {*parts} and "pelvis" not in parts) and not any(a <= pose["frame"] <= b for a, b in flights)):
-            (x, _, z), turn, leg = pelvis["position"], math.radians(yaw), .854
+            (x, _, z), turn, leg = pelvis.get("position", (0., 0., 0.)), math.radians(yaw), .854
             # A leg that reaches to the side or ahead does not reach as far down.
-            wide = max((math.hypot(x+s*.1*math.cos(turn)-feet[side][0], z-s*.1*math.sin(turn)-feet[side][2]) for side, s in (("left", 1), ("right", -1)) if side in feet), default=0.)
+            wide = max((math.hypot(x+s*.1*math.cos(turn)-feet[side][0], z-s*.1*math.sin(turn)-feet[side][2]) for side, s in (("left", 1), ("right", -1))
+                        if side in feet and "position" in pelvis), default=0.)
             more[i] = max(0., STANDING-leg+math.sqrt(max(0., leg**2-max(0., wide-.03)**2))-high)
     # Next to a pose that keeps its height the body does not hop up. 5 cm a second is slower than breathing in.
     for order in (1, -1):
         for i in sorted(more, key=lambda i: order*i):
             if i-order in more:
-                more[i] = min(more[i], more[i-order]+.05/30*abs(args["poses"][i]["frame"]-args["poses"][i-order]["frame"]))
+                more[i] = min(more[i], more[i-order]+.05/30*abs(rows[i]["frame"]-rows[i-order]["frame"]))
     more = {i: up for i, up in more.items() if up > 1e-4}
     if not more:
         return args
-    poses = [dict(pose, pelvis=dict(pose["pelvis"], position=[pose["pelvis"]["position"][0], round(pose["pelvis"]["position"][1]+more[i], 6), pose["pelvis"]["position"][2]])) if i in more else pose
-             for i, pose in enumerate(args["poses"])]
-    size = args.get("characterScale", 1.)
-    wrote, used = ([round(size*pick(rows[i]["pelvis"]["position"][1]-ground for i in more), 4) for pick in (min, max)] for rows in (args["poses"], poses))
-    return dict(args, poses=poses, uprightReport=dict(frames=[poses[i]["frame"] for i in sorted(more)], writtenMetres=wrote, usedMetres=used, note=(
-        f"Who stands has the pelvis at {used[1]} m here, not at {wrote[0]} m as written, which bends the knees. layers.upright false keeps the written height.")))
+    for i, pose in enumerate(rows):
+        if "auto" not in pose:
+            ups.append((pose["frame"], more.get(i, 0. if "position" in pose.get("pelvis", {}) or "pose" in pose or not ups else ups[-1][1])))
+
+    def up_at(i):
+        """By how much this pose goes up."""
+        pose = rows[i]
+        if "auto" not in pose:
+            return more.get(i, 0.)
+        before, after = (next((row for row in order if (row[0]-pose["frame"])*sign >= 0), None) for order, sign in ((ups[::-1], -1), (ups, 1)))
+        if i in turns or "position" not in pose.get("pelvis", {}) or not before:
+            return 0.
+        (a, low), (b, top) = before, after or before
+        return low+(top-low)*(pose["frame"]-a)/max(1, b-a)
+
+    def raised(pose, up):
+        pelvis = pose.get("pelvis", {})
+        if "position" not in pelvis:
+            return dict(pose, standing=round(solver.preset(pose.get("pose", {}).get("preset", "stand"))["height"]+up, 6), lifted=up)
+        x, y, z = pelvis["position"]
+        return dict(pose, pelvis=dict(pelvis, position=[x, round(y+up, 6), z]), lifted=up)
+    poses = [raised(pose, up) if (up := up_at(i)) > 1e-4 else pose for i, pose in enumerate(rows)]
+    args, size, wrote = dict(args, poses=poses), args.get("characterScale", 1.), [i for i in sorted(more) if "position" in rows[i].get("pelvis", {})]
+    if not wrote:
+        return args
+    old, new = ([round(size*pick(row[i]["pelvis"]["position"][1]-ground for i in wrote), 4) for pick in (min, max)] for row in (rows, poses))
+    return dict(args, uprightReport=dict(frames=[rows[i]["frame"] for i in wrote], writtenMetres=old, usedMetres=new, note=(
+        f"Who stands has the pelvis at {new[1]} m here, not at {old[0]} m as written, which bends the knees. layers.upright false keeps the written height.")))
 
 
 def walked(args, base, frames, *, loaded=None):
@@ -844,7 +871,7 @@ def walked(args, base, frames, *, loaded=None):
             break
         # Walking and turning apart from each other. Every turn is only split once, so this comes to an end.
         pivot = stepped["pivot"]
-        if args is not wrote:
+        if motion_rules.rule() >= 64:
             i = next(i for i, row in enumerate(wrote["poses"]) if row["frame"] == pivot["start"])
             x, _, z = pivot["pose"]["pelvis"]["position"]
             high = sum(row["pelvis"]["position"][1] for row in wrote["poses"][i:i+2])/2

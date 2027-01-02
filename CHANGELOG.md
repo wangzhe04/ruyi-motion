@@ -21,6 +21,7 @@
 - 双手端着东西转身，东西却抄近路穿过身体时，提示会写明原因和第几帧，并给出该加的 `key`。
 - 手伸进敞口的箱子、桶、罐子，小臂却穿过箱壁时，提示会写明手指该朝哪、进出时在口沿上方加哪个姿势，不再叫你把手挪到箱子外面。手把东西放得太低、陷进桌面时，提示给出手该写的坐标。
 - 规则 64：`held` 的东西有形状，拿着时却离手掌和手指都超过 5 厘米，判不合格。以前悬在手下面 10 厘米也通过，只有一句提醒。双人场景里两个人合拿的东西，两只手都要碰到它。
+- 规则 64：站着的人膝盖几乎伸直，弯约 9 度，以前最少 17 度。骨盆写成 0.985 到 1.0075 的当作站直，按 1.008 来，预设站姿也一样。回执的 `keys.upright` 说明改了哪几个姿势，写 `layers.upright: false` 就保留原来的高度。
 - 只写了 `origin` 的物体当作整段停在那里。`ease` 写在手、脚或骨盆里时，当作整个姿势的。两种读法都会在回答里说明。
 - 合格的动作也会提醒两件事：坐着时空着的手停在大腿上方，没有放下；请求里说喝，杯子却没到嘴边。两条都不影响合格。
 - 请求里有 `between` 时，回答会提醒：之后改姿势也要继续带着它。`poses`、`objects`、`obstacles` 写成读不懂的形状时，会说明是哪一处、该怎么写。`way` 放弃迈步时写出真正的原因。
@@ -55,6 +56,7 @@
 - When the body turns with a thing in both hands and the thing takes the short way through it, the note says so and gives the frame and the `key` to add.
 - When a hand reaches into an open carton, bin or jar and the forearm is in its wall, the note says which way the fingers have to point and which pose over the rim to add. It no longer sends the hand out of the carton. Where the hand puts a thing too low, into the top of a table, the note gives the place for the hand.
 - Rules 64: a thing with a shape that is more than 5 cm from palm and fingers while it is `held` fails the take. It used to pass 10 cm under the hand, with only a note. What two people of a scene carry together has to be touched by both hands.
+- Rules 64: people who stand have nearly straight knees, bent by about 9 degrees and no longer by 17 or more. A pelvis written 0.985 to 1.0075 high counts as standing upright and becomes 1.008, and so do the preset stands. `keys.upright` in the receipt names the poses, and `layers.upright: false` keeps the written height.
 - An object that has only an `origin` stands there all the time. `ease` inside a hand, a foot or the pelvis is read as that of the whole pose. The answer says both.
 - Two things are mentioned in a take that passes: an idle hand in the air over the lap of somebody who sits, and a request to drink in which the cup never comes to the lips. They fail nothing.
 - A request with `between` is told to keep it when a pose changes afterwards. Where `poses`, `objects` or `obstacles` have a shape that cannot be read, the answer names the place and shows how it is written. Where `way` gives up a step, it says the real reason.

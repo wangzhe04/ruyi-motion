@@ -126,12 +126,13 @@ class PositionTests(KeyTests):
         self.assertLessEqual(len(json.dumps(where, separators=(",", ":"))), 1500)
         for key, joint in motion_keys.LIMBS.items():
             np.testing.assert_allclose(where[key], 1.2*solver.points(tracks, SK, joint)[where["frame"]], atol=.000501)
-        np.testing.assert_allclose(where["pelvis"][0], [.123, 1.2, .456], atol=.000501)
+        np.testing.assert_allclose(where["pelvis"][0], [.123, 1.2*1.008, .456], atol=.000501)     # Who stands is upright since rules 64.
         motion_keys.verify(data, args, result)
+        _, data, _ = self.author(**args, layers=dict(upright=False))
         with motion_rules.by(5):
             old, before, _ = self.author(**args)
         self.assertNotIn("where", old["keys"])
-        np.testing.assert_array_equal(data["local_rot_mats"], before["local_rot_mats"])
+        np.testing.assert_allclose(data["local_rot_mats"], before["local_rot_mats"], atol=.006)     # Legs that stand may get a little straighter since rules 64.
         motion_keys.verify(before, args, old)
 
     def test_array_and_object_are_the_same_request(self):

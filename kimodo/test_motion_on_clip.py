@@ -630,7 +630,7 @@ class TellTests(ClipTests):
         source, before = self.put("walk", walk())
         a, b, place, _ = FootTests.stands(self, before, "left")[0]
         # The foot stays down longer than the leg can bear.
-        request = dict(poses=[dict(frame=a, leftFoot=dict(position=(place*[1, 0, 1]).round(4).tolist()))], contacts=[dict(joint="left-foot", startFrame=a, endFrame=b+11)])
+        request = dict(poses=[dict(frame=a, leftFoot=dict(position=(place*[1, 0, 1]).round(4).tolist()))], contacts=[dict(joint="left-foot", startFrame=a, endFrame=b+13)])
         text, row = self.told(request, source, "left-foot", "out_of_reach_note")
         self.assertRegex(text, r"^leftFoot is 0\.\d\d m out of reach at frame \d+ ")
         self.assertRegex(text, r"pelvis\.position \[[^]]+\]|pitchDegrees \d+")

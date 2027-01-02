@@ -720,13 +720,15 @@ def object_report(objects, frames, carrier=None, world=None):
 
 # ---------------------------------------------------------------- limbs
 
-def straight(pace=0.):
+def straight(pace=0., carries=1.):
     """How long a leg may get, as a share of its full length: where a planted foot pulls the pelvis down, and from where on the knee opens more slowly.
     People stand with the straighter knee bent by about 5 degrees. Up to rules 63 nobody got below 16.
-    pace: metres a second that the hip goes over that foot. A leg that somebody passes over quickly keeps its bend, or the knee would snap."""
+    pace: metres a second that the hip goes over that foot. A leg that somebody passes over quickly keeps its bend, or the knee would snap.
+    carries: 1 for a foot that stands, 0 for one in the air. A kick that got straighter would flick."""
     if motion_rules.rule() < 64:
         return .99, .985
-    return .998-.008*ease(np.clip((pace-.1)/.3, 0., 1.)), .995
+    share = carries*(1.-ease((pace-.1)/.3))
+    return .99+.008*share, .985+.01*share
 
 
 def reach(distance, full, low, soft, cap, share):
@@ -772,6 +774,8 @@ class Limb:
         part = copy(self)
         for name in ("parent", "origin", "field", "lead", "top", "mid", "a", "b", "end", "axis", "bend", "swivel"):
             setattr(part, name, getattr(self, name)[span])
+        if np.ndim(self.cap[0]):
+            part.cap = self.cap[0][span], self.cap[1]
         return part
 
     @staticmethod
@@ -1023,6 +1027,7 @@ class Solver:
         self.asks = ()                            # Frames in which a key says where a palm faces.
         self.loose = {}                           # How open the request leaves each knee, over time.
         self.owned = {}                           # How far each foot is written from the body, over time.
+        self.soft = {}                            # From which share of its length on each leg opens more slowly, over time.
         # A scene with partners adds these: a pelvis that another body carries, and how a blow moves this one on top of its poses.
         self.rides, self.impulse, self.pushed = args.get("rides", ()), args.get("impulse", {}), {}
         for i, row in enumerate(args["poses"]):
@@ -1031,6 +1036,8 @@ class Solver:
                 pose = dict(preset="stand")
             if pose and "preset" in pose:
                 self.presets[i] = preset(pose["preset"])
+                if "standing" in row:
+                    self.presets[i]["height"] = row["standing"]
         if self.based:
             self.r, self.p = base[0][:n].astype(float).copy(), base[1][:n].astype(float).copy()
         else:
@@ -2527,10 +2534,13 @@ class Solver:
             plans[side] = point, turned, swivel, grip, pitch
         return True
 
-    def limb_leg(self, side, local, rotation, origin):
+    def limb_leg(self, side, local, rotation, origin, span=slice(None)):
+        """The leg in all frames of the take, or in those of span. drop() has found out when it stands."""
         hip, knee, ankle = SIDES[side]["leg"]
+        soft = self.soft.get(side, .985)
+        soft = soft[span] if np.ndim(soft) else soft
         return Limb(rotation, origin+apply(rotation, self.rest[hip]), local[:, hip], local[:, knee],
-                    self.rest[knee], self.rest[ankle], LEG_BEND, [0., 0., 1.], (straight()[1], .9995))
+                    self.rest[knee], self.rest[ankle], LEG_BEND, [0., 0., 1.], (soft, .9995))
 
     def own_foot(self, side, frame):
         """Sole and rotation of a foot that no key has placed yet."""
@@ -2890,19 +2900,29 @@ class Solver:
             return
         # The steps have already taken their part of what a body may give up.
         needed, room = np.zeros(self.n), MAX_DROP-self.stepped
+        if any("lifted" in row for row in self.args["poses"]):
+            # What the height of who stands upright has added goes first.
+            room = room+np.interp(np.arange(self.n), [row["frame"] for row in self.args["poses"]], [row.get("lifted", 0.) for row in self.args["poses"]])
         for side, (point, turned, _, _, pitch) in plans.items():
             hip, knee, ankle = SIDES[side]["leg"]
             target = point.copy()
             target[:, 1] += foot_height(turned, pitch)
             speed = np.linalg.norm(np.gradient(point, axis=0), axis=1)*FPS
             # A foot in support stands up to its last frame, also while it turns on its ball.
+            low = point[:, 1]-self.ground < .03
             for row in self.windows(side+"-foot"):
-                speed[row["startFrame"]:row["endFrame"]] = 0.
+                speed[row["startFrame"]:row["endFrame"]], low[row["startFrame"]:row["endFrame"]] = 0., True
+            stands = (speed < .1) & low
+            carries = stands.astype(float)
+            for k in range(1, 8):
+                carries[k:] = np.maximum(carries[k:], stands[:-k]*ease(1.-k/8))
+                carries[:-k] = np.maximum(carries[:-k], stands[k:]*ease(1.-k/8))
             start = self.p+apply(self.r[:, 0], self.rest[hip])
             gap = start-target
             pace = np.pad(np.linalg.norm(np.gradient(gap[:, [0, 2]], axis=0), axis=1)*FPS, 6, mode="edge")
             pace = np.lib.stride_tricks.sliding_window_view(pace, 13).max(axis=1)
-            full = straight(pace)[0]*(np.linalg.norm(self.rest[knee])+np.linalg.norm(self.rest[ankle]))
+            most, self.soft[side] = straight(pace, carries)
+            full = most*(np.linalg.norm(self.rest[knee])+np.linalg.norm(self.rest[ankle]))
             level = np.sqrt(np.maximum(0., full**2-gap[:, 0]**2-gap[:, 2]**2))
             # A foot that is written from the body hangs on it. It pulls nothing down, however still it is.
             pull = np.where(speed < .1, np.clip(gap[:, 1]-level, 0., room), 0.)*(1.-self.owned[side])
