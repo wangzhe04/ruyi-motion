@@ -299,6 +299,8 @@ def pins(args, said):
             names.add(args["continues"].get("source"))
     except (AttributeError, KeyError, TypeError, ValueError):
         return  # The contract will explain the malformed source.
+    if names-expected.keys() and expected.keys()-names:
+        return  # A source is used that has no pin, and another one is pinned. Perhaps that is the file that was meant, so it is refused.
     for source, digest in list(expected.items()):
         if source not in names or isinstance(digest, str) and re.fullmatch("[A-Za-z_-]{1,32}", digest):
             why = "is undeclared" if source not in names else "needs a 64-digit SHA-256 hash"

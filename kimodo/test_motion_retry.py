@@ -471,6 +471,18 @@ class Replay(unittest.TestCase):
         args, told = self.sent(poses=[dict(frame=0), dict(frame=30, leftHand=dict(position=POINT, palm="down", thumb=[0, 1, 0], wristDegrees=25))])
         self.assertIn("Used thumb and left out wristDegrees", str(told))
 
+    def test_a_pin_is_left_out_only_where_nothing_is_lost(self):
+        """A pin for another file than the one that is used was left out, and the file came into the solver unchecked."""
+        import motion_fields
+        other, used, pin = "inbox/other.npz", "inbox/walk.npz", "a"*64
+        for base, expected, kept in ((used, {other: pin}, {other: pin}), (used, {used: pin, other: pin}, {used: pin}), (None, {other: pin}, None)):
+            args = dict(poses=[dict(frame=0)], expectedSources=dict(expected), **(dict(base=dict(source=base)) if base else {}))
+            said = []
+            motion_fields.pins(args, said)
+            with self.subTest(base=base, expected=sorted(expected)):
+                self.assertEqual(args.get("expectedSources"), kept)
+                self.assertEqual(bool(said), kept != expected)
+
     def test_what_changes_a_project_takes_no_unknown_or_empty_field(self):
         """verifyOnlyId null was left out, and a request that was only to look became an import."""
         for name, more in (("motion_editor_import", dict(project="show", source="jobs/"+"a"*32+"/motion.npz", expectedRevision="a"*64, expectedSources={}, verifyOnlyId=None)),
