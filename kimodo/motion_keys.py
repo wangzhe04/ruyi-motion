@@ -1141,8 +1141,9 @@ def keyframe(job, args, progress, *, close=None):
         motion_findings.finished(report, args, stage, keys)
         if summary := motion_summary.measure(stage, keys, motion_landings.measure(stage), written):
             report["measured"] = summary
-    if moved and "measured" in report:
-        report["measured"] = [*moved, *report["measured"]]
+    if "measured" in report:
+        import motion_ways
+        report["measured"] = [*moved, *motion_ways.with_trunk(report["measured"], ways)]
     if hands := hand_windows(stepped, keys["contacts"], values, sk):
         report["hands"] = hands
     inherited, things = things_of_base(args, clip, values, sk, job)

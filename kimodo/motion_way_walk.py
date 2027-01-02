@@ -134,8 +134,7 @@ def approach(args, run, stand, real, seconds, boxes, available):
     bearing = np.degrees(np.arctan2(*local))
     far = np.linalg.norm(local)
     # Targets are palms. The wrist is several centimetres nearer, especially for a low reach.
-    low = real[0] < .55 and any(top > .5 and np.linalg.norm(np.maximum(0., np.maximum(lo-goal, goal-hi))) < .26
-                                for lo, hi, top in boxes)
+    low = ways.under(boxes, run["points"][0], real[0])
     wide = bool(run.get("apart")) and max(run["apart"]) > ways.SPAN
     if far < .35 or far < .85 and abs(bearing) <= 45 and not (low or wide) or not -.1 <= real[0] <= 1.75:
         return None

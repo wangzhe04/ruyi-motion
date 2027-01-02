@@ -1,8 +1,13 @@
 """Getting up from a named way, and what a look alone can ask of the body."""
+import json
 import unittest
 
+import numpy as np
+
 import motion_keys
-from test_motion_keys import KeyTests
+import motion_rules as rules
+import motion_ways as ways
+from test_motion_keys import SK, KeyTests
 
 
 def getting_up(way, **end):
@@ -84,6 +89,83 @@ class Posture(KeyTests):
         self.assertIn("kneel", second["why"])
         self.assertIn("frame 90", second["why"])
         self.assertIn("auto", second["why"])
+
+
+def lifting(high=.2, far=.35, way="squat", **more):
+    """Both hands on a box on the floor, and up again."""
+    box = dict(leftHand=dict(position=[.18, high, far]), rightHand=dict(position=[-.18, high, far]), way=way, **more)
+    return dict(frames=110, poses=[dict(frame=0, way="stand"), dict(frame=40, **box), dict(frame=60, **box),
+                                   dict(frame=100, way="stand", leftHand=dict(relax=True), rightHand=dict(relax=True))])
+
+
+class Squat(KeyTests):
+    """74 recorded people who got a hand to between 20 and 50 cm in a deep squat leaned by 36 degrees in the middle and by 52 at most in nine of ten."""
+
+    def trunk(self, tracks, frame=50):
+        """Degrees of the line from hips to neck from upright, and of the knees."""
+        at = {name: tracks["posed_joints"][frame][self.names.index(name)] for name in ("Hips", "Neck1", "LeftLeg", "LeftShin", "LeftFoot")}
+        angle = lambda u, v: float(np.degrees(np.arccos(u @ v/np.linalg.norm(u)/np.linalg.norm(v))))  # noqa: E731
+        return angle(at["Neck1"]-at["Hips"], np.array([0., 1., 0.])), 180-angle(at["LeftLeg"]-at["LeftShin"], at["LeftFoot"]-at["LeftShin"])
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.names = list(SK.bone_order_names)
+
+    def test_it_goes_down_with_the_knees_and_not_with_the_back(self):
+        with rules.by(63):
+            _, _, tracks = self.author(**lifting())
+        self.assertGreater(self.trunk(tracks)[0], 50)
+        result, data, tracks = self.author(**lifting())
+        lean, knee = self.trunk(tracks)
+        self.assertTrue(result["keys"]["passed"], result["keys"]["warnings"][:3])
+        self.assertLess(lean, 42)
+        self.assertGreater(knee, 130)
+        motion_keys.verify(data, lifting(), json.loads(json.dumps(result)), new=True)
+
+    def test_a_lean_that_is_written_is_a_wish_that_the_squat_works_with(self):
+        for more in (dict(spine=dict(leanDegrees=10)), dict(spine=dict(leanDegrees=20)), dict(pelvis=dict(pitchDegrees=30)),
+                     dict(pelvis=dict(pitchDegrees=30), spine=dict(leanDegrees=6))):
+            with self.subTest(more):
+                args = lifting(**more)
+                result, data, _ = self.author(**args)
+                keys = result["keys"]
+                self.assertTrue(keys["passed"], keys["warnings"][:3])
+                self.assertEqual([(row["way"], row["done"]) for row in keys["ways"]], [("squat", True)])
+                # What is written is not said again, and the hips come up at the end.
+                down = next(pose for pose in keys["ways"][0]["wrote"] if pose["frame"] == 40)
+                for part, values in more.items():
+                    self.assertFalse(values.keys() & down.get(part, {}).keys())
+                self.assertAlmostEqual(data["root_positions"][100, 1], data["root_positions"][0, 1], delta=.02)
+                motion_keys.verify(data, args, json.loads(json.dumps(result)), new=True)
+
+    def test_one_lean_holds_for_as_long_as_the_hand_stays(self):
+        poses = lifting(spine=dict(leanDegrees=10))["poses"]
+        del poses[2]["spine"]
+        poses[2]["pelvis"] = dict(pitchDegrees=25)
+        np.testing.assert_array_equal(ways.leans_as_written(poses, [1, 2]), [[np.nan, 10], [25, 10]])
+        self.assertIsNone(ways.leans_as_written(lifting()["poses"], [1, 2]))
+
+    def test_a_trunk_that_keeps_the_hands_away_is_named(self):
+        """It used to stop looking for the body without a word, and the hands missed by more than half a metre."""
+        args = lifting(pelvis=dict(pitchDegrees=0), spine=dict(leanDegrees=0))
+        _, rows = motion_keys.chosen(motion_keys.prepared(args))
+        self.assertEqual([row["done"] for row in rows], [False])
+        self.assertRegex(rows[0]["why"], r"trunk as written does not bring both hands there.* Leave out pelvis\.pitchDegrees and spine\.leanDegrees, or write pelvis\.pitchDegrees \d+, spine\.leanDegrees \d+\.$")
+        with rules.by(63):
+            _, rows = motion_keys.chosen(motion_keys.prepared(args))
+        self.assertIn("nothing to do", rows[0]["why"])
+
+    def test_a_back_that_the_engine_bent_far_comes_with_what_to_write(self):
+        def first(way):
+            args = lifting(.1, .4, way)
+            for pose in args["poses"][1:3]:
+                del pose["leftHand"]
+            return self.author(**args)[0]["measured"][0]
+        self.assertRegex(first("auto"), r'^You left the trunk to me: .* from frame \d+ to \d+\. For bent knees and a straighter back write "way":"squat" at frame 40\.$')
+        self.assertNotIn("write", first("bend"))
+        self.assertNotIn("write", first("squat"))
+
 
 
 if __name__ == "__main__":
