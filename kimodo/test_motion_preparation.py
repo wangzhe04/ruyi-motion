@@ -4,6 +4,7 @@ from unittest.mock import patch
 
 import numpy as np
 
+import motion_idle
 import motion_keys as keys
 import motion_keys_solve as solver
 import motion_rules as rules
@@ -162,7 +163,8 @@ class PreparationTests(unittest.TestCase):
                      pose(at+12, z=1.6)]
             with rules.by(5):
                 old = solve(poses, layers=dict(alive=.6))[0]
-            tracks = solve(poses, layers=dict(alive=.6))[0]
+            with patch.object(motion_idle, "follow", lambda life, side, swing: swing):          # Since rule 64 that arm trails the first step anyway.
+                tracks = solve(poses, layers=dict(alive=.6))[0]
             np.testing.assert_array_equal(tracks["root_positions"], old["root_positions"])
             np.testing.assert_array_equal(tracks["global_rot_mats"][:, 11:15], old["global_rot_mats"][:, 11:15])
 

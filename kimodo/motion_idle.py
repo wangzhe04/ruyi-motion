@@ -5,7 +5,7 @@ import re
 import motion_rules
 
 SIDES = ("left", "right")
-FRONT = .25                     # Metres before the pelvis. Nobody's hand hangs farther ahead by itself.
+FRONT = .25                     # Metres before the pelvis. Two hands side by side out there are at work.
 LOW = .06                       # Metres over which a hand stops above the floor.
 UPRIGHT = math.cos(math.radians(20))
 
@@ -93,10 +93,12 @@ def _seen(body, side, f, *, plain=False):
 
 
 def _works(body, side, f, shoulder, sign):
-    """Has this hand something to do at that frame: a hold, a contact, a grip, or a place away from where it would hang?"""
+    """Has this hand something to do at that frame: a hold, a contact, a grip, or a place away from where it would hang? On the way there it has, too."""
     holds = [*body.args.get("contacts", ()), *(h for obj in body.args.get("objects", ()) for h in obj.get("held", ()))]
     if any(h["joint"] == side+"-hand" and h["startFrame"] <= f < h["endFrame"] for h in holds):
         return True
+    if _kept(body, side, f) is None:
+        f = next((row["frame"] for row in body.args["poses"] if row["frame"] > f and (side+"Hand" in row or "pose" in row)), f)
     hand, relative = _kept(body, side, f), _seen(body, side, f)
     if hand is None or not _candidate(hand) or _planned(body.args, side, f):
         return hand is not None
@@ -118,7 +120,16 @@ def _resting(body, side, shoulder, leg, sign, other, works):
     chest, origin = body.chest
     home = np.array([.24*sign, -.18, .10])
     previous = stand = None
-    groups, group, gestures, tasks, reaches, shared = [], [], set(), set(), set(), set()
+    groups, group, gestures, tasks, shared, same = [], [], set(), set(), set(), set()
+    # Where this hand hangs in the poses in which he stands upright: in the world, from the pelvis and from the chest.
+    hung = []
+    for row in body.args["poses"]:
+        f, hand = row["frame"], row.get(side+"Hand", {})
+        if chest[f, 1, 1] >= UPRIGHT and _candidate(hand):
+            point = body.place(hand.get("space", "world"), hand["position"])[f]
+            relative = body.heading[f].T @ (point-body.p[f])
+            if math.dist(relative, home) <= .25:
+                hung.append((point, relative, chest[f].T @ (point-origin[f])))
     for row in body.args["poses"]:
         f = row["frame"]
         hand = row.get(side+"Hand", {})
@@ -177,17 +188,19 @@ def _resting(body, side, shoulder, leg, sign, other, works):
         # Two plain hands side by side hold, press or lean on something together. One that opens or grips only passes by.
         place = other(f)
         pair = place is not None and abs(place[1]-relative[1]) < .12 and abs(place[2]-relative[2]) < .15
-        ahead = relative[2] > FRONT
-        group.append((f, free and not (pair and ahead) and (along or beside), near or beside))
-        if ahead or pair:
-            shared.add(f) if pair else reaches.add(f)
+        group.append((f, free and not (pair and relative[2] > FRONT) and (along or beside), near or beside))
+        if pair:
+            shared.add(f)
+        if any(min(map(math.dist, (point, relative, local), places)) <= .08 for places in hung):
+            same.add(f)
     # A single relaxed key next to an active pose can shape the approach
     # or withdrawal. Keep it with the task until the trunk straightens.
     frames = [p["frame"] for p in body.args["poses"] if side+"Hand" in p]
     adjacent = {f for a, b in zip(frames, frames[1:]) if a in tasks or b in tasks for f in (a, b)}
-    # In front of him a hand is at work itself, unless the other one is and this one only has to be somewhere meanwhile.
+    # A hand that comes to a place is at work, however near the hip that is, unless the other one works and this one only has to be somewhere meanwhile.
+    # One that is where it already hung was left there.
     return [f for run in groups if (len(run) > 1 or run[0][0] not in adjacent)
-            and (not any(f in reaches | shared for f, _, _ in run) or any(works(f) for f, _, _ in run if f not in shared))
+            and (all(f in same for f, _, _ in run) or any(works(f) for f, _, _ in run if f not in shared))
             and any(rest for _, _, rest in run)
             and all(ok and f not in gestures for f, ok, _ in run) for f, _, _ in run]
 
@@ -237,6 +250,8 @@ def _weight(body, key, changed):
     # Leave it on its reference curve until it starts to move.
     approach = REACH_FRAMES[0]
     knots = list(gain)
+    if knots[0] > 0 and gain[knots[0]]:
+        gain[max(0, knots[0]-approach)] = 0.          # Until then nobody wrote a place for it, either.
     for a, b in zip(knots, knots[1:]):
         if gain[a] == gain[b]:
             continue
@@ -283,7 +298,7 @@ def hanging(args, frames):
         for i, row in enumerate(rows):
             f = row["frame"]
             if f in changed:
-                left.append((side, f, body.place(row[key].get("space", "world"), row[key]["position"])[f].tolist()))
+                left.append((side, f, body.place(row[key].get("space", "world"), row[key]["position"])[f].tolist(), row[key]["position"]))
                 hand = dict(row[key], space="world", position=target[f].tolist(), palm="inward", swings=True)
                 rows[i] = dict(row, **{key: hand})
         paths[side] = target, _weight(body, key, changed)
@@ -294,7 +309,7 @@ def hanging(args, frames):
                 idleReport=f"Idle {' and '.join(notes)}. Use contacts to keep the point fixed.")
 
 
-def judge(keys, args, tracks):
+def judge(keys, asked, args, tracks):
     """Measure the moved hands against the places that were written. The targets of the solver are the new ones, so they say nothing of it.
 
     What a contact holds or a way was planned for is never moved. Should it happen all the same, the take does not pass."""
@@ -302,7 +317,9 @@ def judge(keys, args, tracks):
     from motion_keys_solve import SIDES as arms
     from motion_readback import FAILS
     size, far = args.get("characterScale", 1.), {}
-    for side, f, point in args["_idleFrom"]:
+    for side, f, point, written in args["_idleFrom"]:
+        if not any(pose.get(side+"Hand", {}).get("position") == written for pose in asked["poses"]):
+            continue                                            # A way had put the free hand there. Nobody misses it.
         j = arms[side]["arm"][3]
         palm = tracks["posed_joints"][f, j]+tracks["global_rot_mats"][f, j] @ arms[side]["palm"]
         gap = float(np.linalg.norm(palm-point))*size
@@ -311,7 +328,8 @@ def judge(keys, args, tracks):
                 c["joint"] == side+"-hand" and c["startFrame"] <= f < c["endFrame"] for c in args.get("contacts", ()))):
             keys["passed"] = False
             keys["warnings"] = [f"The {side} hand was taken for idle at frame {f} and hangs {gap:.2f} m from its place. Write fingers or a contact for it.{FAILS}", *keys["warnings"]]
-    keys["idle"] = args["idleReport"]+" From where they were written: "+", ".join(f"{side} {100*gap:.0f} cm" for side, gap in far.items())+"."
+    if far:
+        keys["idle"] = args["idleReport"]+" From where they were written: "+", ".join(f"{side} {100*gap:.0f} cm" for side, gap in far.items())+"."
 
 
 def guide(life, side, point):
@@ -324,7 +342,7 @@ def guide(life, side, point):
 
 
 def advice(args, tracks):
-    """An optional release for a placed hand whose elbow actually stands high."""
+    """An optional release for a placed hand whose elbow actually stands high. Level with the shoulder it also is in any good swing."""
     if motion_rules.rule() < 64 or "base" in args:
         return
     from motion_keys_solve import SIDES as arms
@@ -334,7 +352,7 @@ def advice(args, tracks):
         _, upper, lower, wrist = arms[side]["arm"]
         for row in args["poses"]:
             f = row["frame"]
-            if (_candidate(row.get(key, {})) and xyz[f, lower, 1] > xyz[f, upper, 1]
+            if (_candidate(row.get(key, {})) and xyz[f, lower, 1] > xyz[f, upper, 1]+.08
                     and xyz[f, wrist, 1] < xyz[f, lower, 1]-.05):
                 return (f'The {side} elbow stands above the shoulder at frame {f}. '
                         f'If the placement is optional, use "{key}":{{"relax":true}} to let the arm hang.')

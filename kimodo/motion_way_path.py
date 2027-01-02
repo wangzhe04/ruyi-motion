@@ -229,7 +229,8 @@ def trial(args, rows, path=None):
     import motion_keys
     import motion_keys_solve as solver
 
-    made = ways.applied(args, rows)
+    # From rule 64 on the filled request also says where somebody walks and which hands the body was planned for. Without that it is another motion.
+    made = ways.fill(args, [dict(row) for row in rows]) if motion_rules.rule() >= 64 else ways.applied(args, rows)
     for pose in made["poses"]:
         pose.pop("way", None)
     gaps = {}
