@@ -893,6 +893,9 @@ def walked(args, base, frames, *, loaded=None):
             pivot = dict(pivot, pose=dict(pivot["pose"], pelvis=dict(pivot["pose"]["pelvis"], position=[x, high, z])))
         wrote = motion_steps.pivoted(wrote, pivot)
         args = upright(wrote)
+    if "_approaches" in stepped:
+        import motion_way_walk
+        motion_way_walk.swings(stepped)
     stepped = motion_speech.among(stepped, gestures)
     at = {row["frame"]: i for i, row in enumerate(stepped["poses"])}
     for gesture in written:

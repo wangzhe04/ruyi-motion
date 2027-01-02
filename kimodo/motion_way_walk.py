@@ -1,12 +1,35 @@
 """Footing for an automatic reach, and a clear walk from the preceding stance."""
 import heapq
+from dataclasses import dataclass
 
 import numpy as np
 
 import motion_ways as ways
 
 
-def shortest(start, goals, boxes, room=.32):
+# Half widths of the reference person, including the swing, tucked upper
+# arm (shoulder offset + skin + sway), or the knees while crossing sideways.
+FREE, TUCKED, PROFILE = .36, .25, .23
+
+
+@dataclass
+class Route:
+    path: list
+    distance: float
+    room: float
+    turn: float
+    pivot: float
+    before: int
+    after: int
+    walk: int
+    stride: float
+
+    @property
+    def frames(self):
+        return self.walk+self.before+self.after
+
+
+def shortest(start, goals, boxes, room=FREE):
     """Shortest visible path to each goal. A taut path only bends at exposed corners.
 
     Work in the horizontal plane of the reference skeleton. Leave room beyond the
@@ -16,7 +39,7 @@ def shortest(start, goals, boxes, room=.32):
         return [[start, end] for end in goals]
     low, high = (np.array(rows) for rows in list(zip(*boxes))[:2])
     gap = np.maximum(low-start, start-high).max(axis=1)
-    radius = np.clip(gap, ways.ROOM, room)[:, None]
+    radius = np.clip(gap, min(ways.ROOM, room), room)[:, None]
     low, high = low-radius, high+radius
     corners = np.concatenate([low, high, np.column_stack((low[:, 0], high[:, 1])), np.column_stack((high[:, 0], low[:, 1]))])
     points = np.vstack((start, goals, np.unique(corners, axis=0)))
@@ -50,7 +73,52 @@ def shortest(start, goals, boxes, room=.32):
             path.append(points[k])
             k = parent[k]
         paths.append(path[::-1] if len(path) > 1 else [])
-    return shortest(start, goals, boxes, ways.ROOM) if not any(paths) and room > ways.ROOM else paths
+    return paths
+
+
+def wrap(angle):
+    return (angle+180) % 360-180
+
+
+def routes(start, goals, boxes, facing, turns, scale):
+    """Allow for the arms first, then try a passage with the elbows in.
+
+    Charge for the slower passage. A sideways crossing also needs two turns,
+    and space for those turns outside the opening.
+    """
+    for room in (FREE, TUCKED, PROFILE) if boxes else (FREE,):
+        for k, path in enumerate(shortest(start, goals, boxes, room)):
+            if not path:
+                continue
+            delta = np.diff(path, axis=0)
+            length = np.linalg.norm(delta, axis=1)
+            distance = float(length.sum())
+            heading = np.degrees(np.arctan2(*delta.T))
+            first = wrap(heading[0]-facing)
+            last = wrap(heading[-1]-facing-turns[k])
+            sideways = room == PROFILE
+            if sideways and (len(path) != 2 or abs(first) > 15 or abs(last) > 15 or
+                             any(np.linalg.norm(np.maximum(0., np.maximum(lo-p, p-hi))) < .35
+                                 for p in (start, path[-1]) for lo, hi, _ in boxes)):
+                continue
+            # The gait ramps up and down over 18 frames. Curves need extra
+            # time for the higher local speed where a bend straightens out.
+            side = sideways or distance <= .8 and abs(first) > 60 and abs(turns[k]) < 30
+            pivot = np.sign(first)*(abs(first)-35) if distance >= .8 and abs(first) > 110 else 0.
+            if sideways:
+                pivot = first+90
+            before = int(7+8*np.ceil(abs(pivot)/38)) if pivot else 0
+            after = 34 if sideways else 0
+            if side:
+                walk = 8+16*np.ceil(distance/(.36 if sideways else .45)-.15)
+            else:
+                walk = min(18., 20*distance)+distance*max(1., scale)*(26 if len(path) > 2 else 20)
+                walk = max(walk, 10+.19*abs(turns[k]-pivot))
+                if len(path) == 2 and distance > .8 and min(abs(first), abs(last)) > 55:
+                    # Leave the opening and closing steps time to turn.
+                    # Two metres from rest to rest take at least 84 frames.
+                    walk += max(12., 13*min(2., distance))
+            yield Route(path, distance, room, turns[k], pivot, before, after, int(np.ceil(walk)), ways.SIDEWAYS if side else ways.STEP)
 
 
 def approach(args, run, stand, real, seconds, boxes, available):
@@ -65,13 +133,15 @@ def approach(args, run, stand, real, seconds, boxes, available):
     local = ways.turned(goal-start, -stand["yaw"])
     bearing = np.degrees(np.arctan2(*local))
     far = np.linalg.norm(local)
-    if far < .35 or far < .85 and abs(bearing) <= 45 or not -.1 <= real[0] <= 1.1 and not boxes:
+    if far < .35 or far < .85 and abs(bearing) <= 45 or not -.1 <= real[0] <= 1.75:
         return None
     # Targets are palms. The wrist is several centimetres nearer, especially for a low reach.
-    forward = .50 if real[0] >= .8 else .55
+    low = real[0] < .55 and any(top > .5 and np.linalg.norm(np.maximum(0., np.maximum(lo-goal, goal-hi))) < .26
+                                for lo, hi, top in boxes)
+    forward = .68 if low else .55 if real[0] < .8 else .50
     arm = 0. if run.get("apart") else ways.SIDES[run["side"]]*ways.SHOULDER
     direct = bearing-np.degrees(np.arctan2(arm, forward))
-    direct = (direct+180) % 360-180
+    direct = wrap(direct)
     # Prefer the present facing for a forward reach. Along a table the direct
     # approach may be inside the table, so try the other sides of the target.
     turns = [0.] if abs(bearing) <= 45 else [direct]
@@ -79,16 +149,31 @@ def approach(args, run, stand, real, seconds, boxes, available):
         turns += [angle for angle in (0., direct, -90., 90., 180.) if angle not in turns]
     goals = [goal-ways.turned((arm, forward), stand["yaw"]+turn) for turn in turns]
     for end in goals:
+        # The poses are written to centimetres. A few millimetres of
+        # shoulder offset should not add a corner to a straight passage.
+        same = np.abs(end-start) < .005
+        end[same] = start[same]
         if np.linalg.norm(end-start) < .149:
             end[:] = start
-    paths = shortest(start, goals, boxes)
-    possible = [(np.linalg.norm(np.diff(path, axis=0), axis=1).sum(), k) for k, path in enumerate(paths) if path]
+    possible = list(routes(start, goals, boxes, stand["yaw"], turns, args.get("characterScale", 1.)))
+    if not possible and boxes and not low:
+        # If the near edge is deep, the usual stance is inside the table.
+        # Give the reach solver a longer reach from outside the edge.
+        goals = [goal-ways.turned((arm, .75), stand["yaw"]+turn) for turn in turns]
+        possible = list(routes(start, goals, boxes, stand["yaw"], turns, args.get("characterScale", 1.)))
     if not possible:
         return None
-    distance, k = min(possible)
-    path, turn = paths[k], turns[k]
-    if not -.1 <= real[0] <= 1.1 and len(path) == 2:
-        return None
+
+    def cost(route):
+        # A shorter path can fit when going around cannot. Only spend time
+        # drawing in the arms when the narrow route saves a substantial detour.
+        return (route.frames > available-settle,
+                route.frames+12*route.distance+18*(route.room != FREE)+6*(len(route.path)-2))
+
+    above = ways.over(boxes, run["points"][0], args.get("groundMetres", 0.), stand)
+    settle = 32 if real[0] < .55 else 23 if above and not run.get("both") else 18
+    route = min(possible, key=cost)
+    distance, path, turn = route.distance, route.path, route.turn
     if distance < .1 and abs(turn) < 20:
         return None
     yaw = stand["yaw"]+turn
@@ -96,52 +181,185 @@ def approach(args, run, stand, real, seconds, boxes, available):
         return None
     there = dict(stand, at=path[-1], yaw=yaw, feet={})
     place = ways.footings(run["points"], real, there, run["side"], seconds, True, (), run.get("apart"))[0]
-    stride = ways.SIDEWAYS if abs(bearing) > 60 and abs(turn) < 30 else ways.STEP
-    # A sideways gait opens one foot and closes the other. Leave the final frames
-    # for the reach, so a hand above a table never interrupts a group of steps.
-    settle = 15 if real[0] < .8 else 10
-    duration = max(float(ways.travel(distance, abs(turn)))*ways.FPS,
-                   8+16*np.ceil(distance/.45-.15) if stride == ways.SIDEWAYS else 0.)
-    need = int(np.ceil(duration))+settle
-    if far < .85 and available < need:
-        return None
-    return dict(place, shift=float(distance), turn=abs(turn), stride=stride, path=path, approach=settle, need=need)
+    # With enough time, open the leading foot before crossing along a
+    # counter and bring the trailing one round after the forward steps.
+    if len(path) == 2 and distance > .8 and abs(turn) < 15 and not route.before:
+        across = wrap(np.degrees(np.arctan2(*(path[-1]-start)))-stand["yaw"])
+        straight = int(np.ceil(18+20*distance*max(1., args.get("characterScale", 1.))))
+        if 65 <= abs(across) <= 105 and straight+40+settle <= available:
+            route.pivot = np.sign(across)*55.
+            route.before = route.after = 20
+            route.walk = straight
+    place.update(shift=distance, turn=abs(turn), stride=route.stride, route=route, approach=settle,
+                 startYaw=stand["yaw"]+route.pivot, low=low or real[0] < .35 and run.get("both", False))
+    place["need"] = route.frames+settle
+    if available >= place["need"]:
+        span = int(available-settle-route.before-route.after)
+        extra = extra_frames(place, span, args.get("characterScale", 1.))
+        if extra:
+            place["need"] = int(available)+extra
+    return place
+
+
+def extra_frames(place, span, scale):
+    """Check the actual gait interpolation. A short leg next to a long one
+    can exceed walking speed even when the overall pace is comfortable.
+    """
+    from motion_steps import _Path
+
+    start = dict(at=place["route"].path[0], yaw=place["startYaw"])
+    end = span
+    for _ in range(4):
+        via = list(corners(place, 0, end))
+        if not via:
+            break
+        # Match the centimetres and whole degrees in the poses we write.
+        nodes = {0: start, **dict(via), end: place}
+        rows = [dict(frame=t, pelvis=dict(position=np.round(np.insert(p["at"], 1, 1.)*scale, 2)/scale))
+                for t, p in nodes.items()]
+        curve = _Path(rows, [round(p["yaw"]) for p in nodes.values()])
+        curve.steps(max(1, round(place["shift"]/ways.STEP)))
+        path = np.array([curve.where(q) for q in curve.q])
+        peak = np.linalg.norm(np.diff(path[:, [0, 2]], axis=0), axis=1).max()*ways.FPS*scale
+        if peak <= 1.55:
+            break
+        end += max(1, int(np.ceil((peak/1.55-1)*end)))
+        if end > 2*span:
+            break
+    return end-span
 
 
 def corners(place, start, end):
     """Frame, position and heading along the way. The gait interpolates the turns."""
-    path = place["path"]
-    if len(path) <= 2:
+    path = place["route"].path
+    if len(path) == 2 and (place["stride"] == ways.SIDEWAYS or place["shift"] < .8 or place["route"].after):
         return
     delta = np.diff(path, axis=0)
     length = np.linalg.norm(delta, axis=1)
-    frames = start+np.rint(np.cumsum(length)/length.sum()*(end-start)).astype(int)
-    heads = np.degrees(np.unwrap(np.arctan2(*delta.T)))
+    # The first and last legs lose half a ramp to acceleration and braking.
+    ramp = min(9, (end-start)//5)
+    frames = start+ramp+np.rint(np.cumsum(length)/length.sum()*(end-start-2*ramp)).astype(int)
+    frames[-1] = end
+    heads = np.unwrap(np.r_[place["startYaw"], np.degrees(np.arctan2(*delta.T))], period=360.)[1:]
+    if len(path) == 2:
+        if max(abs(heads[0]-place[key]) for key in ("startYaw", "yaw")) > 40:
+            fraction = min(.35, .30/length[0])
+            span = min(round(.35*(end-start)), round(fraction*(end-start-2*ramp)+1.5*ramp))
+            # Leave the toes a little open towards the counter, so the
+            # trailing leg can come through on the turn back.
+            heading = heads[0]
+            if min(abs(heading-place[key]) for key in ("startYaw", "yaw")) > 55:
+                # Allow at most two steps per turn. The middle still needs
+                # room to walk forward at a normal pace.
+                heading = place["yaw"]+np.clip(heading-place["yaw"], -68., 68.)
+                fraction = .22/length[0]
+                span = int(np.clip((end-start-25*(length[0]-.44))/2, 16, 24))
+            yield start+span, dict(at=path[0]+fraction*delta[0], yaw=heading)
+            yield end-span, dict(at=path[-1]-fraction*delta[0], yaw=heading)
+        return
     # Face along the first and last legs within a step. Interpolating just
     # between bisectors at the corners makes the legs cross on a diagonal.
     if length[0] > .8:
-        yield start+round(.38*(frames[0]-start)), dict(at=path[0]+.38*delta[0], yaw=heads[0])
+        at = start+ramp+round(.38*(frames[0]-start-ramp))
+        # On a diagonal detour the first foot opens towards the bend
+        # before the pelvis turns. Share a large turn with the next step.
+        opening = place["startYaw"]+np.clip(heads[0]-place["startYaw"], -50., 50.)
+        yield at, dict(at=path[0]+.38*delta[0], yaw=opening)
     for i, point in enumerate(path[1:-1]):
         yield int(frames[i]), dict(at=point, yaw=(heads[i]+heads[i+1])/2)
     if length[-1] > .8:
-        yield end-round(.38*(end-frames[-2])), dict(at=path[-1]-.38*delta[-1], yaw=heads[-1])
+        at = end-ramp-round(.38*(end-frames[-2]-ramp))
+        yield at, dict(at=path[-1]-.38*delta[-1], yaw=heads[-1])
+
+
+def low_hands(args, run, place, ground, put):
+    """Guide the hands in world space as the torso folds and rises.
+
+    A relaxed arm follows the trunk. At the bottom of a squat that can
+    whip the palm through the last part of the arc or into a low box.
+    """
+    poses = args["poses"]
+    i = run["keys"][0]
+    later = poses[run["later"]] if run["later"] is not None else {}
+    hands = run["spots"][0] if run.get("both") else {run["side"]: run["points"][0]}
+    for side, spot in hands.items():
+        hand = side+"Hand"
+        if ways.occupied(args, side, i-1) or poses[i].get(hand, {}).get("space", "world") != "world":
+            continue
+        wide = .30 if run.get("both") else .20
+        rest = ways.placed(place, .12, ground+.79, ways.SIDES[side]*wide)
+        if spot[1]-ground < .35:
+            put(poses[i]["frame"]-16, {hand: dict(position=((spot+rest)/2).tolist())})
+            if later.get(hand, {}).get("relax") and later["frame"]-run["end"] >= 20:
+                put((run["end"]+later["frame"])//2, {hand: dict(position=(.4*spot+.6*np.array(rest)).tolist())})
+
+
+def swings(stepped):
+    """Shorten generated swings on brisk legs and tuck elbows in a passage.
+
+    The actual footfalls, including any extra step chosen by the gait, are
+    known only here. Preserve the opposing rhythm and every authored key.
+    """
+    poses = {p["frame"]: p for p in stepped["poses"]}
+    for gait in stepped.get("gait", ()):
+        first = gait["startFrame"]
+        if first not in stepped["_approaches"]:
+            continue
+        tight = stepped["_approaches"][first] == TUCKED
+        path = np.array(gait["pelvis"])[:, [0, 2]]
+        # A swinging hand is also carried by the turning pelvis.
+        angular = np.abs(np.diff(np.unwrap(np.radians(gait["heading"]))))
+        pace = (np.linalg.norm(np.diff(path, axis=0), axis=1)+.22*angular)*ways.FPS
+        previous = first
+        for _, frame in gait["falls"]:
+            peak = pace[previous-first:frame-first].max(initial=0.)
+            # Smooth interpolation peaks at 1.5 times the average speed.
+            # Leave some of the hand's speed for the sweep of the torso.
+            # In open space allow for the elbow absorbing part of a
+            # slow swing at full extension. Keep the clearance by walls.
+            limit = 2.4 if peak < 1.3 else 2.1
+            arc = np.clip((limit-peak)*(frame-previous)/(3*ways.FPS), .02, .18)
+            previous = frame
+            for side, sign in ways.SIDES.items():
+                hand = poses[frame].get(side+"Hand", {})
+                if not hand.get("swings"):
+                    continue
+                x, y, z = hand["position"]
+                if tight:
+                    hand.update(position=[sign*.16, -.19, .19+np.sign(z-.10)*.06], swivelDegrees=-30.)
+                else:
+                    swing = (z-.08)*(1.12 if peak < 1.3 and not stepped.get("obstacles") else 1.)
+                    hand["position"] = [x, y, float(.08+np.clip(swing, -arc, arc))]
 
 
 def busy(args, run):
     """An existing hold is the author's decision. Never transfer it on their behalf."""
-    if not run.get("both"):
-        return ""
-    pose = args["poses"][run["keys"][0]]
+    for i in run["keys"]:
+        if note := occupied(args, args["poses"][i], run):
+            return note
+    return ""
+
+
+def occupied(args, pose, run):
     frame = pose["frame"]
     for obj in args.get("objects", ()):
         for hold in obj.get("held", ()):
             side, _, limb = hold["joint"].partition("-")
             if limb != "hand" or not hold["startFrame"] < frame < hold["endFrame"]:
                 continue
-            hand = pose.get(side+"Hand", {})
-            if "position" not in hand or hand.get("space", "world") != "world":
+            if not run.get("both") and side != run["side"]:
                 continue
-            if any(c.get("object") == obj["name"] and c["startFrame"] <= frame < c["endFrame"] for c in args.get("contacts", ())):
+            hand = pose.get(side+"Hand", {})
+            space = hand.get("space", "world")
+            if "position" not in hand or space in ("chest", "pelvis", obj["name"]):
+                continue
+            if any(c["joint"] == hold["joint"] and c.get("object") == obj["name"] and c["startFrame"] <= frame < c["endFrame"] for c in args.get("contacts", ())):
+                continue
+            # Moving a grip after its pickup can itself be the intended
+            # carry. A different object, contact or fresh grip is new work.
+            pickup = any(p["frame"] == hold["startFrame"] and "position" in p.get(side+"Hand", {}) for p in args["poses"])
+            if pickup and space == "world" and hand.get("fingers") != "grip" and not any(
+                    c["joint"] == hold["joint"] and c["startFrame"] == frame for c in args.get("contacts", ())):
                 continue
             return f"At frame {frame} the {side} hand still holds {obj['name']!r}. Put it down first or carry it with the other hand."
     return ""
