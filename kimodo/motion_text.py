@@ -9,6 +9,7 @@ from contextlib import suppress
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
 import struct
 import tempfile
@@ -24,6 +25,7 @@ VERSION = 1
 KEEP = 1024  # About 16 MiB for 4096 floats per sentence.
 DTYPES = {"BF16": torch.bfloat16, "F16": torch.float16, "F32": torch.float32}
 NO_ROOM = "Memory ran out while the text model was read"
+LAYER = 1.5                     # GiB. A layer takes .9 for a moment.
 
 
 def broken(path):
@@ -142,6 +144,16 @@ def _inputs(encoder, base, text, device):
                                 position_ids=positions[None], cache_position=positions)
 
 
+def _left():
+    """GiB that Windows still lets programs commit, or None elsewhere."""
+    if os.name != "nt":
+        return None
+    import ctypes
+    from motion_cpu_slots import _Memory
+    state = _Memory(length=ctypes.sizeof(_Memory))
+    return state.available/2**30 if ctypes.WinDLL("kernel32").GlobalMemoryStatusEx(ctypes.byref(state)) else None
+
+
 @torch.no_grad()
 def _encode(folders, texts, device, progress):
     from kimodo.model.llm2vec import LLM2Vec
@@ -164,6 +176,9 @@ def _encode(folders, texts, device, progress):
     batch = [_inputs(encoder, base, text, device) for text in texts]
     for i in range(config.num_hidden_layers):
         progress(f"text encoding {i+1}/{config.num_hidden_layers}")
+        # Past this point the matrix library ends the whole process instead of raising, and finished poses would go with it.
+        if (left := _left()) is not None and left < LAYER:
+            raise MemoryError
         layer = _load_layer(body.layers[i], i, base, first, second).to(device)
         for j, (tokens, hidden, kwargs) in enumerate(batch):
             batch[j] = tokens, layer(hidden, **kwargs), kwargs

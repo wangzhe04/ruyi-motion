@@ -126,6 +126,15 @@ class Text(unittest.TestCase):
             self.assertTrue(torch.equal(encoder("a person walks")[0], expected))
             self.assertTrue(torch.equal(self.encoder()("  A person   walks. ")[0], expected))
 
+    def test_it_stops_before_memory_is_gone(self):
+        encoder = self.encoder()
+        with mock.patch.object(mt, "_left", side_effect=[9., 1.2]), mock.patch.object(mt, "_load_layer", wraps=mt._load_layer) as load:
+            with self.assertRaisesRegex(MemoryError, "Memory ran out.*Close other programs"):
+                encoder("walks")
+        self.assertEqual(load.call_count, 1)
+        if os.name == "nt":
+            self.assertGreater(mt._left(), 0)
+
     def test_revisions_and_broken_records(self):
         encoder = self.encoder()
         expected = encoder("walks")[0]
