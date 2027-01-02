@@ -1580,7 +1580,8 @@ def expand(args, scene=None, gestures=()):
         level = rules.rule() >= 64 and path.forward and path.turned.sum() < 1. and min(path.written)-ground >= .98-1e-6
         # The time of an approach was found enough by the one who planned it.
         if (level and not hurry and not last and not _alone(rows[0]) and len(steps) >= 3 and first not in args.get("_approaches", {})
-                and final_frame-first < 35+max(14.5*(len(steps)-1), 21.2*path.distance)):
+                and (final_frame-first)/30. < .45*(1.15+1.25*path.distance)):
+            # Less than half the time of most people is a hurry. A brisk walk is none, and a note on every ordinary one teaches nothing.
             notes.append(f"People usually take {1.15+1.25*path.distance:.1f} seconds to walk from rest to rest {between}.")
         if room < CROSSED:
             notes.append(f"One leg passes through the other {between}, because the body turns while it travels another way. "

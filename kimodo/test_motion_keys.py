@@ -2146,13 +2146,10 @@ class ContractTests(KeyTests):
 
         def foot(a, b):
             return dict(joint="left-foot", startFrame=a, endFrame=b)
+        # Slips of spelling, unknown and empty fields and two poses at one frame are read or left out, and said (test_motion_retry).
         for message, args in (
-                (r"^poses\[1\]\.leftHand: Unknown field pos\. Allowed: position, anchor, offset, hover, space",
-                 dict(poses=[{"frame": 0}, {"frame": 9, "leftHand": {"pos": [0, 1, 0]}}])),
-                (r"^poses\[1\]: Unknown field contacts\. Contacts of a pose are for motion_plan", dict(poses=[{"frame": 0}, {"frame": 9, "contacts": []}])),
                 (r"^request: poses is missing\. Write the key poses", {}),
-                (r"^poses\[1\]: Unknown field rolle\. Allowed: frame, name", dict(poses=[{"frame": 0}, {"frame": 9, "rolle": "contact"}])),
-                (r"poses\[1\]\.frame is 5\. Frames must increase", dict(poses=[{"frame": 5}, {"frame": 5}])),
+                (r"poses\[1\]\.frame is 5\. Frames must increase", dict(poses=[{"frame": 9}, {"frame": 5}])),
                 # One past the end is read as the end, and lookAt wins over angles (motion_slips). What could mean two things is refused.
                 (r"poses\[1\]\.frame is 61 but the clip has 60 frames \(0 to 59\)",
                  dict(frames=60, poses=[{"frame": 0}, {"frame": 61}])),
@@ -2171,7 +2168,6 @@ class ContractTests(KeyTests):
                  dict(frames=40, poses=start, contacts=[foot(0, 20), foot(10, 30)])),
                 (r"holds left-foot on the ground during the flight 10 to 20",
                  dict(frames=40, poses=start, ballistic=[dict(startFrame=10, endFrame=20)], contacts=[foot(0, 20)])),
-                (r"poses\[0\]\.pose needs either preset or source", dict(frames=9, poses=[{"frame": 0, "pose": {}}])),
                 (r"poses\[0\]\.support\[0\]", dict(frames=9, poses=[{"frame": 0, "support": ["tail@ground"]}])),
                 (r"not a path inside the studio", dict(frames=9, poses=[{"frame": 0, "pose": {"source": "../a.npz"}}]))):
             with self.subTest(message):
@@ -2246,10 +2242,10 @@ class ContractTests(KeyTests):
                                        for b in np.linspace(*hand["index"][k:k+2], 9)), .006, curl)
 
     def test_fingers_are_refused_in_one_line(self):
-        for fingers, message in (("fist", r"^poses\[0\]\.leftHand\.fingers: 'fist' is not one of"), ({"thump": 1}, r"fingers: Unknown field thump\. Allowed: shape, thumb"),
+        for fingers, message in (("fist", r"^poses\[0\]\.leftHand\.fingers: 'fist' is not one of"),
                                  ({"index": 1.4}, r"fingers\.index: 1\.4 is greater than the maximum of 1"), ({"index": [0, 1]}, r"fingers\.index: has 2 items, at least 3"),
                                  ({"ring": [0, 1, -2]}, r"fingers\.ring\[2\]: -2 is less than the minimum"), ({"spread": -1}, r"fingers\.spread: -1"),
-                                 ({"index": "bent"}, r"fingers\.index: 'bent' is not number or array"), ({"thump": 1, "spread": 2}, r"fingers(\.spread: 2|: Unknown field thump)"),
+                                 ({"index": "bent"}, r"fingers\.index: 'bent' is not number or array"), ({"thump": 1, "spread": 2}, r"fingers\.spread: 2"),
                                  (3, r"fingers: 3 is not string or object")):
             with self.subTest(message):
                 self.refuse(message, poses=[{"frame": 0, "leftHand": {"fingers": fingers}}], frames=9)
