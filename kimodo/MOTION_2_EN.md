@@ -938,6 +938,9 @@ Coordinates are in meters, Y is up, the character faces +Z, and +X is the charac
 - A hand, foot or head that is somewhere else after a frame or two, or dashes from rest to rest in a few frames, is `pose_jump`. It looks like a cut: put more frames between the two poses, or leave one out. A blow written with `hit` and a throw do not count. It is an error, but `passed` does not depend on it.
 - An upper arm, a forearm, a thigh or a shin that spins about itself and back while the next bone does not come along is told as `bone_spins`, a knee that is turned about the shin as `joint_kneeTurn`. Every joint is in its place then, so a stick figure and joint errors show nothing, while the skin of a character flickers or is wrung.
 - Under rule 6, `"rightHand":{"relax":true}` lets the arm hang down even during a deep bend. An unwritten arm with `layers.alive` does the same. The elbow bends to clear the knee, floor or seat. Between a written `position` and `relax`, the palm moves to or from that hanging arm as the body moves. On a base clip, `relax` still returns to the clip.
+- Under rule 64, when the trunk bends past 20 degrees, a low resting point can follow the shoulder. This works for a single key or a sustained bend in world, pelvis or chest space. The palm turns inward and the hand hangs slightly ahead of the elbow where there is room. `keys.idle` lists the hand and frames. The reported targets for those frames use the new hanging positions.
+- Contacts, holds, checks, targets, gestures and a named hand task take priority. A palm resting on a surface or laid flat on a seated thigh stays there. Use `contacts` to keep a point fixed, or write `"leftHand":{"relax":true}` to let the arm hang without giving a point.
+- With `layers.alive`, resting and carrying hands can move slightly with the breath between keys. One free arm can trail the other as they swing or let go. An explicit `layers.breath` can also move two unwritten arms. Set `layers.alive` to `0` to switch off these hand and arm adjustments.
 - If an idle arm points more than 60 degrees away from straight down while standing, bending or squatting, the report flags `idle_arm`. Use `position` to place the palm below the shoulder or on the thigh. An arm bent behind the trunk is flagged as `arm_behind`, a motionless one as `frozen_part`.
 - Rising, the weight is over the feet when the hips leave the seat; sitting down, the hips meet the cushion at 0.3 to 0.7 m/s. Support, joints, robot stops, a stiff arm or trunk and jumps within one frame are covered too.
 - Problems already present in `base` do not count against the edit.
@@ -1566,6 +1569,8 @@ Codes that are put together by a rule:
 | `jumps_when_let_go` | a thing jumps when let go | `value` (m), `object` |
 | `moves_without_hand` | a thing moved while the hand that holds or drives it was elsewhere (`away`: how far) | `value` (m), `part`, `object`, `away` |
 | `no_hand_assigned` | a door or drawer moves and no hand is named for it | `value` (m), `part`, `object` |
+| `hand_taken_for_idle` | a hand that has a place to reach was left hanging | `value` (m), `part` |
+| `elbow_above_shoulder` | the elbow of a placed hand stands above the shoulder | `part` |
 | `part_waits` | a door or drawer waits until the hand is there | `part`, `object` |
 | `let_go_moving` | let go while the hand still moves (`value`: speed of the hand) | `value` (m/s), `part`, `object` |
 | `put_down_beside` | put down beside where it was taken, or tilted (`tilted`: degrees) | `value` (m), `object`, `tilted` |

@@ -189,7 +189,7 @@ class Answers(unittest.TestCase):
     def test_finished_bend(self):
         import engine
         both = ["left-foot@ground", "right-foot@ground"]
-        hand = dict(position=[.33, .5, .16], palm="inward", fingers="relaxed")
+        hand = dict(position=[.33, .5, .16], palm="inward", fingers="open")          # An idle one would hang by itself.
         right = dict(position=[-.17, .055, .21], palm="down", wristDegrees=10,
                      fingers=dict(shape="relaxed", thumb=.65, index=.65, middle=.3, ring=.2, pinky=.2))
         poses = [dict(frame=0, support=both, pelvis=dict(position=[0, 1.008, 0], pitchDegrees=0, yawDegrees=0),

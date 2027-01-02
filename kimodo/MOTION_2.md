@@ -947,6 +947,9 @@ Agent 应先确认角色、动作意图和场景任务一致，再读取少量�
 - 手、脚或头在一两帧里换了地方，或在几帧里从静止冲到静止，写作 `pose_jump`，看起来像剪断了一样：两个姿态隔开些，或去掉一个。写了 `hit` 的打击和抛接不算。它是 error，但不影响 `passed`。
 - 上臂、前臂、大腿或小腿绕自身来回乱转，下一节骨头却没有跟着转，写作 `bone_spins`；膝盖绕小腿拧过头，写作 `joint_kneeTurn`。这时每个关节的位置都对，火柴人和关节误差都看不出来，带皮肤的角色会闪或拧成麻花。
 - 规则 6 下，新动作中写 `"rightHand":{"relax":true}`，弯腰时手臂也向下垂。开了 `layers.alive` 的空闲手臂也一样。靠近膝盖、地面或座椅时，手肘会弯曲让开。身体移动时，掌心在指定的 `position` 和随身体变化的自然下垂位置之间过渡。编辑底片时，`relax` 仍回到底片。
+- 规则 64 下，弯腰超过 20 度时，写在低处的闲手可以跟着肩膀走。只写一帧或全程弯腰都适用，位置可以用世界、骨盆或胸部坐标。空间足够时，掌心朝内，手垂在肘的略前方。`keys.idle` 列出哪只手、哪几帧跟着肩膀走。这些帧的目标按新的下垂位置核对。
+- 接触、抓持、检查、目标、手势和文字写明的任务优先。手掌搭在物体表面或坐着时平放在大腿上，会留在原处。要固定手的位置就写 `contacts`。要让手臂自然下垂，可直接写 `"leftHand":{"relax":true}`，不用给位置。
+- 开了 `layers.alive`，闲手和搬东西的手可以在关键帧之间随呼吸微动。两只空闲的手臂摆动或收回时可以略有先后。两臂都没写时，单写 `layers.breath` 也能让手臂微动。把 `layers.alive` 设为 `0` 可关掉这些微动和时间差。
 - 站立、弯腰或下蹲时，空闲手臂偏离竖直向下超过 60 度会报 `idle_arm`。可用 `position` 把手掌放在肩下或大腿上。手臂一直弯在身后写作 `arm_behind`，完全不动写作 `frozen_part`。
 - 起身时骨盆离座那一刻重心要在脚上方，坐下时骨盆碰到坐垫的速度 0.3 到 0.7 米每秒。支撑、关节、停顿、僵住的手臂和躯干、一帧内的跳动也在其中。
 - `base` 已有的问题不算作这次编辑的错误。
@@ -1575,6 +1578,8 @@ python -m ruyi_motion_reference read clip.mp4 readings.npz --start 3 --seconds 2
 | `jumps_when_let_go` | 放手时物件跳动 | `value` (m), `object` |
 | `moves_without_hand` | 东西动了，说好拿着它或推拉它的那只手不在（`away` 是手离它多远） | `value` (m), `part`, `object`, `away` |
 | `no_hand_assigned` | 门或抽屉在动，没说是哪只手 | `value` (m), `part`, `object` |
+| `hand_taken_for_idle` | 要去够东西的手被当成闲着的手垂了下去 | `value` (m), `part` |
+| `elbow_above_shoulder` | 写了位置的手，胳膊肘高过肩膀 | `part` |
 | `part_waits` | 门或抽屉等手到了才动 | `part`, `object` |
 | `let_go_moving` | 手还在动时放开（`value` 是手的速度） | `value` (m/s), `part`, `object` |
 | `put_down_beside` | 放回时离拿起处有偏差，或歪了（`tilted` 是歪的度数） | `value` (m), `object`, `tilted` |

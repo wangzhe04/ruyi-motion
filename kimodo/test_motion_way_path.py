@@ -45,6 +45,12 @@ def automatic(side="right"):
     return [dict(part=side+"-hand", done=True, write=[dict(frame=70, move="walk")])]
 
 
+def unmarked(chosen):
+    """Without the note for which hands the body was planned. Older rules do not write it."""
+    filled, rows = chosen
+    return {k: v for k, v in filled.items() if k != "_planned"}, rows
+
+
 class Geometry(unittest.TestCase):
     def test_open_face_is_in_the_boards_axes_and_metres_are_scaled(self):
         for yaw, size in ((0., .85), (-90., 1.2), (135., 1.5)):
@@ -94,7 +100,7 @@ class Geometry(unittest.TestCase):
                     old = motion_keys.chosen(args, feedback=previous)
                 with patch.object(path, "trial", side_effect=AssertionError("Unexpected trial")):
                     current = motion_keys.chosen(args, feedback=now)
-                self.assertEqual(current, old)
+                self.assertEqual(unmarked(current), old)
                 self.assertEqual(now, previous)
                 self.assertEqual([r["way"] for r in now], [p["way"] for p in args["poses"] if "way" in p])
 
@@ -142,7 +148,7 @@ class Route(KeyTests):
         with motion_rules.by(10):
             original = motion_keys.chosen(args)
         current = motion_keys.chosen(args, feedback=feedback)
-        self.assertEqual(current, original)
+        self.assertEqual(unmarked(current), original)
         note = feedback[0]["path"]
         self.assertFalse(note["done"])
         self.assertIn("upper", note["fix"])

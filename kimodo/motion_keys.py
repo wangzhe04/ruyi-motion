@@ -14,6 +14,7 @@ import motion_drive
 import motion_face
 import motion_hits
 import motion_continue
+import motion_idle
 import motion_kit
 from motion_library import npz
 import motion_pins
@@ -936,7 +937,7 @@ def walked(args, base, frames, *, loaded=None):
     if "_approaches" in stepped:
         import motion_way_walk
         motion_way_walk.swings(stepped)
-    stepped = motion_speech.among(stepped, gestures)
+    stepped = motion_idle.hanging(motion_speech.among(stepped, gestures), frames)
     at = {row["frame"]: i for i, row in enumerate(stepped["poses"])}
     for gesture in written:
         # A landing and a hand key can share one frame. Measure only the part that was written.
@@ -1143,7 +1144,7 @@ def keyframe(job, args, progress, *, close=None):
             report["measured"] = summary
     if "measured" in report:
         import motion_ways
-        report["measured"] = [*moved, *motion_ways.with_trunk(report["measured"], ways)]
+        report["measured"] = [*moved, *motion_ways.with_trunk(report["measured"], ways), *([keys["idle"]] if "idle" in keys else [])]
     if hands := hand_windows(stepped, keys["contacts"], values, sk):
         report["hands"] = hands
     inherited, things = things_of_base(args, clip, values, sk, job)
@@ -1434,7 +1435,19 @@ def solved(args, stepped, base, frames, sourced, sk, progress):
             and not any(args.get("layers", {}).get(k) for k in ("bracedSteps", "panelReach", "passageFit", "phrasing"))
             and not _grip_offsets(args)):
         arms = {}
-    args, stepped, result = _solved(args, stepped, base, frames, sourced, sk, progress, soft_arms=arms)
+    if "_idlePoses" in stepped and motion_alive.wanted(args):
+        # Keep the easing chosen for the working hand, feet and props.
+        # Otherwise moving the idle arm can move a contact on the other side.
+        import motion_keys_solve as solver
+        written = dict(stepped, poses=stepped["_idlePoses"])
+        for field in ("_idlePoses", "_idlePaths", "_idleFrom", "idleReport"):
+            del written[field]
+        args, written, _ = _solved(args, written, base, frames, sourced, sk, progress)
+        if "eased" in written:
+            stepped = dict(stepped, eased=written["eased"])
+        result = solver.solve(stepped, base, frames, sourced, soft_arms=arms)
+    else:
+        args, stepped, result = _solved(args, stepped, base, frames, sourced, sk, progress, soft_arms=arms)
     if arms:
         import motion_arm_clearance
         result = (motion_arm_clearance.finish(stepped, arms, sk, *result[:2]), *result[1:])
@@ -1618,6 +1631,8 @@ def assess(asked, args, notes, data, sk, base, sourced, detours, details=None, w
         keys["phrasing"] = args["phraseReport"]
     if "uprightReport" in args:
         keys["upright"] = args["uprightReport"]
+    if "idleReport" in args:
+        motion_idle.judge(keys, asked, args, tracks)
     if "bracedStepsReport" in args:
         keys["bracedSteps"] = args["bracedStepsReport"]
     if "panelReachReport" in args:
@@ -2065,6 +2080,9 @@ def read_back(keys, asked, args, notes, tracks, sk, base=None, *, selection=None
         warnings = warnings+[f"frames {len(tracks['root_positions'])} leaves out the last {len(base[1])-len(tracks['root_positions'])} frames of base. "
                              "Leave frames out to keep the whole clip."]
     warnings = warnings+stalled(asked, tracks, sk)
+    if not any("relax" in line for line in warnings):
+        if hint := motion_idle.advice(args, tracks):
+            warnings.append(hint)
     if any("flights" in row for row in asked.get("objects", ())):
         n = len(tracks["root_positions"])
         keys["flights"], thrown = solver.motion_flight.told(asked, solver.tracks_of(asked, n, solver.carried_by(tracks, sk, size)))
