@@ -15,6 +15,7 @@ RAMP, SWING, QUICKEST, FLATTEN = 18, 16, 8, 3
 # Degrees: toes up at the heel strike, heel up when the toes leave, and the same two for a step backwards.
 STRIKE, ROLL, BACK_STRIKE, BACK_ROLL = 18., 54., 26., 16.
 LEG, MAX_ROLL = .994, 68.                     # share of the leg a step may use, before the solver starts to bend it
+STRAIGHT, STANDS = .998, 12                   # the same for who stands upright before and after the walk, and the frames from the one to the other
 # Metres, for a foot that lies flat: the toe joint above the floor and ahead of the ankle, the heel behind it, the ankle.
 TOE_UP, TOE_AHEAD, HEEL, ANKLE = .0204, .1323, .055, .071
 # Metres the body gives up in steps that need no second thought. Deeper ones are planned again with more steps.
@@ -154,6 +155,8 @@ class _Path:
         import numpy as np
         self.frames = np.array([p["frame"] for p in rows])
         self.at, self.yaw = np.array([p["pelvis"]["position"] for p in rows], float), np.array(yaws, float)
+        # How high the pelvis was written, without what the engine has added for who stands upright.
+        self.written = self.at[:, 1]-[p.get("lifted", 0.) for p in rows]
         way = np.diff(self.at[:, [0, 2]], axis=0)
         self.far, self.turned = np.hypot(*way.T), np.abs(np.diff(self.yaw))
         self.distance = float(self.far.sum())
@@ -201,6 +204,7 @@ class _Path:
         node = node/node[-1]
         if len(node) == 2:
             self.where, self.faces = (lambda q: self.at[0]+q*(self.at[1]-self.at[0])), self._facing(n)
+            self.height = lambda q: self.written[0]+q*(self.written[1]-self.written[0])
             self.mark, self.longest = (lambda share: share), self.distance/n
         else:
             # The body rounds its corners, so the feet follow the curve and not the corner points.
@@ -215,7 +219,9 @@ class _Path:
                     return local(q) @ self.axes.T+origin
             else:
                 where = PchipInterpolator(node, self.at)
+            height = PchipInterpolator(node, self.written)
             self.where, self.faces = (lambda q: where(min(1., q))), (lambda q: float(faces(min(1., q))))
+            self.height = lambda q: float(height(min(1., q)))
             # Progress does not run evenly along the curve. The steps do, so each takes the same share of the real way.
             q = np.linspace(0., 1., 40*len(node)+1)
             far = np.hypot(*np.diff(where(q)[:, [0, 2]], axis=0).T)
@@ -599,20 +605,28 @@ def _tracks(scene, path, where, stances, swings, closing):
     """Lower the pelvis and raise the heels until every leg reaches in every frame. Nobody walks in a deep squat, so a
     leg that needs more than the limit stays short, and the report says so."""
     import numpy as np
-    from motion_keys_solve import MAX_DROP, SIDES as LEGS, apply, body, foot_height
+    from motion_keys_solve import MAX_DROP, SIDES as LEGS, apply, body, ease, foot_height
     count, first = len(where), int(path.frames[0])
     end, yaw = count-1, np.array([path.faces(q) for q in path.q])
     sway, sweep, low, high = _rhythm(path, swings, end, closing)
     side = np.radians(yaw)
+    full, spare = (LEG*sum(float(np.linalg.norm(scene.rest[j])) for j in LEGS["left"]["leg"][1:]))**2, 0.
+    gone = 0.                                        # metres that the walk takes back of what stands added
+    if np.any(path.written != path.at[:, 1]):
+        # Who stands upright has straighter legs than who walks. What the height of the stand has added goes as the walk begins, and comes back where it ends.
+        t = np.arange(count)
+        stands, added = ease(1.-np.minimum(t, end-t)/STANDS), where[:, 1]-[path.height(q) for q in path.q]
+        spare, gone = added*stands, added*(1.-stands)
+        where = np.stack((where[:, 0], where[:, 1]-gone, where[:, 2]), axis=1)
+        full = full*(1.+(STRAIGHT/LEG-1.)*stands)**2
     p = np.stack((where[:, 0]+sway*np.cos(side), where[:, 1], where[:, 2]-sway*np.sin(side)), axis=1)
     turned = body(yaw+sweep, *scene.goal[first:first+count, 1:].T)
     hips = {s: p+apply(turned, scene.rest[LEGS[s]["leg"][0]]) for s in SIDES}
-    full = LEG*sum(float(np.linalg.norm(scene.rest[j])) for j in LEGS["left"]["leg"][1:])
 
     def need(s, t, x, low, z, pitch):
         """How far the pelvis has to come down for this leg to reach."""
         flat = (hips[s][t, 0]-x)**2+(hips[s][t, 2]-z)**2
-        return hips[s][t, 1]-low-foot_height(body(0.*pitch, pitch), pitch)-np.sqrt(np.maximum(0., full**2-flat))
+        return hips[s][t, 1]-low-foot_height(body(0.*pitch, pitch), pitch)-np.sqrt(np.maximum(0., (full if np.ndim(full) == 0 else full[t])-flat))
 
     def standing(s, stance, pitch):
         return need(s, np.arange(stance["land"], stance["land"]+len(pitch)), *np.array([_ankle(stance, v) for v in pitch]).T, pitch)
@@ -623,7 +637,7 @@ def _tracks(scene, path, where, stances, swings, closing):
         front = len(pitch) if "lift" not in stance else max(stance["flat"]+1, 2*len(pitch)//5)
         span = slice(stance["land"], stance["land"]+front)
         asked[span] = np.maximum(asked[span], standing(s, stance, pitch)[:front])
-    drop = np.minimum(_bob(asked, low, high, end), MAX_DROP)
+    drop = np.minimum(_bob(asked, low, high, end), MAX_DROP+spare)
     for s, stance, pitch in rows:
         if stance.get("roll", 0.) <= 0 or stance["pitch"] < 0:
             continue
@@ -643,9 +657,9 @@ def _tracks(scene, path, where, stances, swings, closing):
     for s, track in feet.items():
         asked = np.maximum(asked, need(s, np.arange(count), *track[:, :3].T, track[:, 4]))
     drop = _bob(asked, low, high, end)
-    lowered = np.minimum(drop, MAX_DROP)
+    lowered = np.minimum(drop, MAX_DROP+spare)
     p[:, 1] -= lowered
-    return dict(pelvis=p, heading=yaw+sweep, feet=feet, twist=-1.7*sweep, lowered=lowered, deepest=float(drop.max()))
+    return dict(pelvis=p, heading=yaw+sweep, feet=feet, twist=-1.7*sweep, lowered=lowered+gone, deepest=float((drop-spare).max()))
 
 
 def _rhythm(path, swings, end, closing):

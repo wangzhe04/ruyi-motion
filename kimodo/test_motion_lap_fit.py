@@ -16,7 +16,7 @@ import motion_lap_pose as pose
 import motion_rules as rules
 import plugin
 from test_motion_seat_fit import sit
-from test_motion_keys import KeyTests
+from test_motion_keys import KeyTests, older_legs
 
 
 class Admission(TestCase):
@@ -123,6 +123,7 @@ class Path(TestCase):
 
 
 class Published(KeyTests):
+    @older_legs()
     def test_unsuitable_seat_rolls_back_and_replay_checks_the_report_and_fingers(self):
         q = keys.prepared(dict(sit(), layers=dict(lapFit="left")))
         with memo.job():

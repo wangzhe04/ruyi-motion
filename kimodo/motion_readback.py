@@ -815,8 +815,13 @@ def by_hand(tracks, sk, *, planned=(), scale=1.):
             "where exact spots matter, as in a dance."]
 
 
+def standing(scale):
+    """Metres of the pelvis of somebody of this size who stands upright, as a sentence says them."""
+    return f"{1.008*scale:.3f}" if rules.rule() >= 64 else f"{scale:.2f}"
+
+
 def crouched(tracks, sk, *, planned=(), ground=0., scale=1.):
-    """A planned walk whose pelvis is a few centimetres low. At 1.0 m the straighter knee bends 18 degrees, at 0.955 already 40."""
+    """A planned walk whose pelvis is a few centimetres low. At 1.008 m the straighter knee bends 9 degrees, at 1.0 m 18, at 0.955 already 40."""
     import numpy as np
     names, xyz = list(sk.bone_order_names), tracks["posed_joints"]
     for a, b in planned:
@@ -828,7 +833,7 @@ def crouched(tracks, sk, *, planned=(), ground=0., scale=1.):
                           for f in range(a, min(b+1, len(xyz)), 2)])
         if knee > 33:
             return [f"The walk in frames {a} to {b} is done on bent knees ({knee:.0f} degrees in the straighter one, people have 5 to 20), "
-                    f"because the pelvis is low. Write {scale:.2f} m above the floor for the pelvis at both ends of the walk: the engine lowers it in "
+                    f"because the pelvis is low. Write {standing(scale)} m above the floor for the pelvis at both ends of the walk: the engine lowers it in "
                     "each step by itself. Keep it only for sneaking or a heavy load."]
     return []
 
@@ -904,7 +909,7 @@ def acting(tracks, sk, *, scale=1., runs=(), loaded=None):
         if np.median(knee) > 27:
             notes.append(f"The person never stands up: while on their feet even the straighter knee is bent by "
                          f"{np.median(knee):.0f} degrees most of the time, people have 5 to 20. Raise the pelvis to about "
-                         f"{scale:.2f} m in upright poses. Keep it only for sneaking, a fighting stance or a heavy load.")
+                         f"{standing(scale)} m in upright poses. Keep it only for sneaking, a fighting stance or a heavy load.")
     if beat:
         beat["meanSpeedMetresPerSecond"] = round(beat["meanSpeedMetresPerSecond"]*scale, 2)
         hips = tracks["posed_joints"][:, list(sk.bone_order_names).index("Hips")]

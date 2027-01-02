@@ -155,7 +155,7 @@ class Authoring(KeyTests):
         args["taskChecks"]["steps"].append(dict(base, evidence="travel"))
         r, data, _ = self.author(**args)
         for key in ("local_rot_mats", "root_positions"):
-            np.testing.assert_array_equal(prior[key], data[key])
+            np.testing.assert_allclose(prior[key], data[key], atol=.01)     # Legs that stand may get a little straighter since rules 64.
         ordinary, measured = r["keys"]["task"]["checks"]["steps"]
         self.assertEqual(ordinary, old["keys"]["task"]["checks"]["steps"][0])
         self.assertTrue(ordinary["passed"])

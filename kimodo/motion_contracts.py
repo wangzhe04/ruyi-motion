@@ -75,7 +75,7 @@ WORDS = {
         "poses.way": "auto: omit pelvis/spine/feet. wayRequests.",
         "poses.support": "left-foot@ground,pelvis@seat. [] airborne. Repeat place.",
         "poses.move": "The way starts here. walk,turn,run: pelvis at both ends and no feet, the engine places the steps.",
-        "poses.pelvis": "{position: y 1.0 standing, 0.55 seated; yawDegrees 0 faces +Z, 90 +X; pitchDegrees + tips forward; rollDegrees + leans left; anchor,offset}",
+        "poses.pelvis": "{position: y 1.008 standing, 0.55 seated; yawDegrees 0 faces +Z, 90 +X; pitchDegrees + tips forward; rollDegrees + leans left; anchor,offset}",
         "poses.spine": "{leanDegrees + forward, sideDegrees + left, twistDegrees + left}",
         "poses.head": "{lookAt: xyz/name or yawDegrees + left, pitchDegrees + down, rollDegrees + left}",
         "poses.leftHand": "{position: centre of the palm, anchor, offset, hover, swivelDegrees + elbow out, wristDegrees + to the palm, wristSideDegrees + to thumb}",

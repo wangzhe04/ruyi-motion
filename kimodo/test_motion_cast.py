@@ -397,7 +397,7 @@ class KitTests(unittest.TestCase):
                 for name, side, door, a in (("driver", "left", "left-door", 12), ("other", "right", "right-door", 18)):
                     r, p = stage.now[door]
                     hand = np.einsum("nji,nj->ni", r, stage.actors[name].frame(side+"-hand")[1]-p)[a:a+20]
-                    self.assertLess(np.ptp(hand, axis=0).max(), .035)
+                    self.assertLess(np.ptp(hand, axis=0).max(), .037)      # .024 up to rules 63: who stands upright has the handle farther below.
                     ways.append(np.linalg.norm(hand, axis=1))
                     self.assertGreater(np.degrees(Rotation.from_matrix(r[0].T @ r[33+a-12]).magnitude()), 25)
                 self.assertEqual(check.measure(stage)["between"], [])

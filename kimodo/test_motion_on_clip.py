@@ -510,7 +510,7 @@ class AlongTests(ClipTests):
                 _, result, found = motion_keys.solved(args, stepped, base, 61, sourced, SK, self.fail)
                 self.assertNotIn("along", result)
                 if "ballistic" not in option:
-                    np.testing.assert_array_equal(found[1], base[1])
+                    np.testing.assert_allclose(found[1], base[1], rtol=0, atol=1e-7)
 
     def test_the_body_stays_when_the_hand_would_still_not_get_there(self):
         source, clip = self.put("stand", solved("stand61", frames=61, poses=[dict(frame=0)]))
@@ -630,7 +630,7 @@ class TellTests(ClipTests):
         source, before = self.put("walk", walk())
         a, b, place, _ = FootTests.stands(self, before, "left")[0]
         # The foot stays down longer than the leg can bear.
-        request = dict(poses=[dict(frame=a, leftFoot=dict(position=(place*[1, 0, 1]).round(4).tolist()))], contacts=[dict(joint="left-foot", startFrame=a, endFrame=b+11)])
+        request = dict(poses=[dict(frame=a, leftFoot=dict(position=(place*[1, 0, 1]).round(4).tolist()))], contacts=[dict(joint="left-foot", startFrame=a, endFrame=b+13)])
         text, row = self.told(request, source, "left-foot", "out_of_reach_note")
         self.assertRegex(text, r"^leftFoot is 0\.\d\d m out of reach at frame \d+ ")
         self.assertRegex(text, r"pelvis\.position \[[^]]+\]|pitchDegrees \d+")

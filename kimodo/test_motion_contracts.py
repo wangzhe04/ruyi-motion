@@ -40,7 +40,7 @@ poses.spine poses.spine.leanDegrees poses.spine.sideDegrees poses.spine.twistDeg
 # What the engine takes without a word although it is wrong: signs, units, what a number counts from. Tool, field, and how it is said there.
 SAID = (
     ("motion_keyframe", None, r"Metres, degrees, 30 fps, Y up"), ("motion_keyframe", None, r"facing \+Z without base, \+X is their left, their right is negative x"),
-    ("motion_keyframe", "poses.pelvis", r"y 1\.0 standing, 0\.55 seated"), ("motion_keyframe", "poses.pelvis", r"yawDegrees 0 faces \+Z, 90 \+X"),
+    ("motion_keyframe", "poses.pelvis", r"y 1\.008 standing, 0\.55 seated"), ("motion_keyframe", "poses.pelvis", r"yawDegrees 0 faces \+Z, 90 \+X"),
     ("motion_keyframe", "poses.pelvis", r"pitchDegrees \+ tips forward; rollDegrees \+ leans left"), ("motion_keyframe", "poses.spine", r"leanDegrees \+ forward, sideDegrees \+ left, twistDegrees \+ left"),
     ("motion_keyframe", "poses.head", r"yawDegrees \+ left, pitchDegrees \+ down, rollDegrees \+ left"), ("motion_keyframe", "poses.leftHand", r"position: centre of the palm"),
     ("motion_keyframe", "poses.leftHand", r"swivelDegrees \+ elbow out, wristDegrees \+ to the palm"), ("motion_keyframe", "poses.leftHand.space", r"world if left out; pelvis, chest: \[left, up, forward\]"),

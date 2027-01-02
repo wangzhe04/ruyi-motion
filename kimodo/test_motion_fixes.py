@@ -14,6 +14,7 @@ import motion_interaction as judge
 import motion_keys
 import motion_rules
 import test_motion_interaction as examples
+from test_motion_keys import older_legs
 
 
 def box(z):
@@ -29,6 +30,7 @@ class Trials(unittest.TestCase):
         test.take(args)
         return test.solved[repr(args)]
 
+    @older_legs()
     def test_position_is_measured_and_motion_and_request_stay_identical(self):
         args = box(.48)
         original = copy.deepcopy(args)
