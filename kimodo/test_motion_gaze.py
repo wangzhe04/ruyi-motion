@@ -59,11 +59,10 @@ class GazeTests(KeyTests):
         # Before the look goes down it stands as ever, and the hips and the feet do not move for it.
         self.assertLess(abs(down(tracks["global_rot_mats"][0], motion_face.CHEST)-wrote[0]), 1.)
 
-    def test_the_chest_stays_out_of_the_way_between_two_written_leans(self):
-        """The fit of the whole cycle of a car looks at the handle there, and a chest that helped brought the hand into the door."""
+    def test_the_chest_stays_out_of_the_way_to_a_written_lean(self):
+        """Somebody squats for a cup, and looks at it all the way down. A chest that helped before sent the hand through the cup."""
         args = looking(self.FLOOR)
-        for i, lean in ((0, 2), (2, 12)):
-            args["poses"][i]["spine"] = dict(leanDegrees=lean)
+        args["poses"][2]["spine"] = dict(leanDegrees=12)
         _, new, _ = self.author(**args)
         with mock.patch.object(solver.Solver, "bowed", lambda self: None):
             _, old, _ = self.author(**args)
