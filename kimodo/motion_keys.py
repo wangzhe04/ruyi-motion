@@ -901,10 +901,15 @@ def walked(args, base, frames, *, loaded=None):
     import motion_keys_solve as solver
     args = fit(args)
     if motion_rules.rule() >= 64 and "_writtenTwists" in args:
-        # The trunk pass fills in all three angles, even a neutral turn.
+        # The trunk pass supplies all three angles. Its gestures must not
+        # claim the twist of a walk when they are merged back into the poses.
+        way, quiet = motion_speech.aside(args["poses"])
+        inside = {p["frame"] for p in quiet if any(a.get("move") == "walk" and a["frame"] < p["frame"] < b["frame"]
+                                                    for a, b in zip(way, way[1:]))}
         args = dict(args, poses=[
             dict(p, spine={k: v for k, v in p["spine"].items() if k != "twistDegrees"})
-            if p.get("spine", {}).get("twistDegrees") == 0 and p["frame"] not in args["_writtenTwists"] else p
+            if "twistDegrees" in p.get("spine", {}) and p["frame"] not in args["_writtenTwists"]
+            and (p["frame"] in inside or p["spine"]["twistDegrees"] == 0) else p
             for p in args["poses"]])
     own, gestures = motion_speech.aside(args["poses"])
     wrote = dict(args, poses=own) if gestures else args

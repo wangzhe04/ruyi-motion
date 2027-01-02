@@ -262,13 +262,106 @@ class ForwardWalkTests(unittest.TestCase):
         flat = np.array(planned["gait"][0]["feet"][side])[a:b, 4] == 0.
         self.assertLess(np.ptp(xyz[a:b, ankle][flat], axis=0).max(), .0005)
 
-    def test_landings_keep_their_places_and_old_rules_keep_their_clock(self):
+    def test_curves_and_height_changes_keep_their_waypoints(self):
+        for y in (1., .87):
+            middle = pose(75, z=1.9, yaw=45., move="walk")
+            middle["pelvis"]["position"][1] = y
+            gait = go(pose(0, move="walk"), middle, pose(150, x=1.9, z=2.6, yaw=90.))[0]["gait"][0]
+            self.assertTrue(gait.get("walking"))
+            np.testing.assert_allclose(gait["pelvis"][75][::2], [0., 1.9], atol=.001)
+            self.assertAlmostEqual(gait["pelvis"][75][1], y, delta=.04)
+            self.assertLess(np.abs(np.diff(np.array(gait["pelvis"])[:, 1], 2)).max(), .012)
+
+    def test_a_foot_contact_only_restricts_the_frames_it_covers(self):
+        contact = dict(joint="left-foot", startFrame=0, endFrame=8)
+        gait = go(pose(0, move="walk"), pose(155, z=4.), contacts=[contact])[0]["gait"][0]
+        self.assertTrue(gait.get("walking"))
+        self.assertEqual(np.ptp(gait["feet"]["left"][:8], axis=0).max(), 0.)
+
+    def test_checked_walk_waits_for_the_support_to_change(self):
+        rows = [pose(0, move="walk")]
+        for f, side in ((8, "left"), (16, "left"), (24, None), (32, "right"), (40, "right"), (48, None)):
+            rows.append(pose(f, z=f*.023, support=[side+"-foot@ground"] if side else BOTH, move="walk"))
+        gait = go(*rows, pose(62, z=1.14))[0]["gait"][0]
+        self.assertTrue(gait.get("walking"))
+        for side, f in (("left", 8), ("right", 32)):
+            # On toe-off the ankle moves but the footprint must not.
+            places = [np.array([x, y, z])-steps.rolled(0., 0., 0., yaw, pitch)
+                      for x, y, z, yaw, pitch in gait["feet"][side][f:f+9]]
+            self.assertLess(np.abs(np.array(places)[:, 1]).max(), 1e-8)
+            self.assertLess(np.ptp(places, axis=0).max(), 1e-8)
+
+    def test_marching_steps_are_longer_than_the_ends_and_slow_steps_shorter(self):
+        lengths = []
+        for end in (155, 260):
+            gait = go(pose(0, move="walk"), pose(end, z=4.))[0]["gait"][0]
+            z = [gait["feet"][side][f+3][2] for side, f in gait["falls"][:-1]]
+            stride = np.diff([0., *z])
+            self.assertTrue(.39 <= stride[0] <= .51 and .39 <= stride[-1] <= .51, stride)
+            lengths.append(np.median(stride[1:-1]))
+        self.assertAlmostEqual(lengths[0], .61, delta=.045)
+        self.assertLess(lengths[1], lengths[0])
+
+    def test_last_step_skims_the_floor(self):
+        side, land = self.falls[-1]
+        y = np.array(self.gait["feet"][side])[land-10:land, 1]
+        self.assertTrue(.005 < y.max() < .036, y)
+
+    def test_body_over_the_stance_and_the_stand_afterwards(self):
+        import motion_keys
+        import motion_keys_solve as solver
+        sk = solver.skeleton(77)
+        for upright in (True, False):
+            args = dict(poses=[pose(0, move="walk"), pose(155, z=4.), pose(205, z=4.)],
+                        layers=dict(alive=0, upright=upright))
+            planned, _, source = motion_keys.walked(args, None, 206)
+            r, p = motion_keys.solved(args, planned, None, 206, source, sk, lambda *a: None)[2][:2]
+            g, xyz = solver.forward(r, p, sk, solver.offsets_of(sk))
+            hip, knee, ankle = solver.SIDES["left"]["leg"]
+            u, v = xyz[:, knee]-xyz[:, hip], xyz[:, ankle]-xyz[:, knee]
+            bend = np.degrees(np.arccos((u*v).sum(1)/np.linalg.norm(u, axis=1)/np.linalg.norm(v, axis=1)))
+            if upright:
+                self.assertLess(bend[-20:].max(), 5.)
+            else:
+                self.assertGreater(bend[-1], 10.)
+            self.assertLess(np.ptp(xyz[155:, ankle], axis=0).max(), .0005)
+            (side, a), (_, b) = planned["gait"][0]["falls"][2:4]
+            mid = (a+b)//2
+            self.assertGreater(g[mid, 0, 1, 0]*steps.SIDES[side], .025)
+            self.assertLess(g[mid, 3, 1, 0]*steps.SIDES[side], -.015)
+            self.assertGreater(np.ptp(g[a:b, 3, 1, 2]), .045)
+            self.assertLess(np.ptp(g[a:b, 6, 1, 2]), .03)
+
+    def test_trunk_fill_does_not_claim_an_interpolated_turn(self):
+        import motion_keys
+        rows = [pose(0, move="walk"), dict(frame=70, spine=dict(leanDegrees=8., twistDegrees=3.)),
+                pose(155, z=4.), pose(185, z=4., spine=dict(twistDegrees=10.))]
+        poses = motion_keys.walked(dict(poses=rows, _writtenTwists=[185]), None, 186)[0]["poses"]
+        self.assertTrue(any(abs(p.get("spine", {}).get("twistDegrees", 0)) > 4 for p in poses if p["frame"] < 155))
+
+    def test_a_twist_where_the_feet_settle_belongs_to_the_arrival(self):
+        rows = [pose(0, move="walk"), pose(80, z=2.3, move="walk", spine=dict(twistDegrees=0.)),
+                pose(88, z=2.32), pose(130, z=2.32, spine=dict(twistDegrees=14.))]
+        poses = go(*rows)[0]["poses"]
+        self.assertTrue(any(abs(p.get("spine", {}).get("twistDegrees", 0)) > 4 for p in poses if p["frame"] < 80))
+        self.assertEqual(next(p for p in poses if p["frame"] == 80)["spine"]["twistDegrees"], 0.)
+
+    def test_no_extra_rise_while_reaching_down_at_arrival(self):
+        import motion_keys
+        rows = [pose(0, move="walk"), pose(100, z=2., rightHand=dict(position=[-.2, .86, 2.3])),
+                pose(145, z=2.)]
+        gait = motion_keys.walked(dict(poses=rows), None, 146)[0]["gait"][0]
+        self.assertTrue(gait.get("walking"))
+        self.assertNotIn("standUntil", gait)
+
+    def test_written_landings_keep_their_places_and_old_rules_keep_their_clock(self):
         with rules.by(63):
             old = go(pose(0, move="walk"), pose(155, z=4.))[0]["gait"][0]
         self.assertEqual([f for _, f in old["falls"]], [19, 39, 58, 78, 98, 117, 137, 153])
-        self.assertEqual([s for s, _ in old["falls"]], [s for s, _ in self.falls])
-        for (side, f), (_, g) in zip(old["falls"], self.falls):
-            np.testing.assert_allclose(old["feet"][side][min(155, f+3)][:3], self.gait["feet"][side][min(155, g+3)][:3], atol=1e-6)
+        asked = go(pose(0, move="walk", steps=8), pose(155, z=4.))[0]["gait"][0]
+        self.assertEqual([s for s, _ in old["falls"]], [s for s, _ in asked["falls"]])
+        for (side, f), (_, g) in zip(old["falls"], asked["falls"]):
+            np.testing.assert_allclose(old["feet"][side][min(155, f+3)][:3], asked["feet"][side][min(155, g+3)][:3], atol=1e-6)
 
 
 if __name__ == "__main__":
