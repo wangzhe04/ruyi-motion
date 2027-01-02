@@ -12,6 +12,11 @@ STRIDE, SWIVEL, WIDTH, TRACK = .78, 65., .095, .07
 SINGLE = .6                                    # A single step starts and ends at rest.
 # Frames: speeding up or slowing down, longest swing, shortest time between two landings, from heel strike to flat.
 RAMP, SWING, QUICKEST, FLATTEN = 18, 16, 8, 3
+FIRST_ROLL, HEEL_STRIKE, CLOSE = 19., 14., 9.  # degrees at the first lift, ordinary landing and closing landing
+LAST_ROLL = 46.                               # a shorter push off when bringing the feet together
+SWAY, TRANSFER = .032, .042                  # metres to the loaded side, and before the first step
+PULSE = .12                                  # share of forward speed gained and lost between landings
+BUILD, BRAKE, SETTLE = 51, 78, 14            # whole ramps, including the slow ends, and rest after the closing step
 # Degrees: toes up at the heel strike, heel up when the toes leave, and the same two for a step backwards.
 STRIKE, ROLL, BACK_STRIKE, BACK_ROLL = 18., 54., 26., 16.
 LEG, MAX_ROLL = .994, 68.                     # share of the leg a step may use, before the solver starts to bend it
@@ -183,6 +188,14 @@ class _Path:
             facing = np.radians((self.yaw[1:]+self.yaw[:-1])/2)
             self.along = float((way[:, 0]*np.sin(facing)+way[:, 1]*np.cos(facing)).sum()/self.distance)
         # Faster walking is done with longer and quicker steps alike. Backwards they are shorter.
+        self.forward = self.along > .7 and rows[0].get("move") == "walk" and ease == "smooth"
+        self.placed = any(s+"Foot" in row for row in rows for s in SIDES)
+        self.changing = np.ptp(self.written) > .04
+        self.checked = any(_alone(row) for row in rows[1:-1])
+        # A few centimetres of settling still belong to the arrival.
+        way = np.r_[0., self.far.cumsum()]
+        self.depart = self.frames[max(0, np.searchsorted(way, .06)-1)]
+        self.arrive = self.frames[np.searchsorted(way, self.distance-.06)]
         speed = 15*self.distance*(1/max(1., span-self.wait-(self.up+self.down)/2)+1/max(1., span-self.wait))
         if len(rows) > 2 and self.distance >= .1:
             # Every stretch has its own pace.
@@ -250,13 +263,16 @@ class _Path:
                                   + (change-before)*(1-_smooth((1-q)/share(after)*fit)))
         return lambda q: first+change*q
 
-    def _clock(self, spans, shares):
+    def _clock(self, spans, shares, ramps=None):
         """Progress per frame. Every stretch speeds up, keeps its pace and slows down again."""
         import numpy as np
         spans[0] -= self.wait
         last = len(spans)-1
         ends = [(min(self.up, .6*h) if k == 0 else 0., min(self.down, .6*h) if k == last else 0.) if last else
                 (self.up, self.down) for k, h in enumerate(spans)]
+        if ramps is not None:
+            ends[0] = ramps[0], ends[0][1]
+            ends[-1] = ends[-1][0], ramps[1]
         pace = np.array([s/max(1., h-(a+b)/2) for s, h, (a, b) in zip(shares, spans, ends)])
         speed = np.concatenate(([0.], np.minimum((pace[1:]+pace[:-1])/2, 1.5*np.minimum(pace[1:], pace[:-1])), [0.]))
         q, done = [np.zeros(self.wait+1)], 0.
@@ -351,9 +367,43 @@ def _leaving(ahead):
     return ROLL*ahead+14.*(1-ahead) if ahead >= 0 else BACK_ROLL*ahead+14.*(1+ahead)
 
 
+def _spacing(path, falls):
+    """Short steps at either end, full steps in between. Distances are in reference body size."""
+    span = path.frames[-1]-path.frames[0]
+    speed = 30*path.distance/max(span*.65, span-35)
+    step = min(.68, max(.45, .61*(speed/1.05)**.3))
+    n = max(2, round(path.distance/step+.12), math.ceil(path.distance/.65))
+    if n < 3 or n >= len(falls):
+        return None
+    edge = min(.5, max(.45, (path.distance-(n-2)*.67)/2))
+    middle = (path.distance-2*edge)/(n-2)
+    if not .36 <= middle <= .7:
+        return None
+    path.steps(n)
+    places = [path.mark((edge+i*middle)/path.distance) for i in range(n-1)]+[1., 1.]
+    return n, [(falls[i % 2][0], q, (prev+q)/2) for i, (prev, q) in enumerate(zip([0., *places], places))]
+
+
+def _checked(path, wishes):
+    """Consecutive poses on the same foot can describe a single long support."""
+    from itertools import groupby
+    groups = [(s, [f for f, _ in rows]) for s, rows in groupby(wishes, key=lambda pair: pair[1])]
+    n = len(groups)
+    if n < 2 or n == len(wishes) or path.distance/n > STRIDE:
+        return None
+    path.steps(n)
+    falls = []
+    for i, (side, frames) in enumerate(groups):
+        # Land just after the last check on the other foot.
+        place = path.mark((i+1)/n)
+        falls.append((OTHER[side], place, path.q[frames[-1]+1]))
+    return n, [*falls, (groups[-1][0], 1., 1.)]
+
+
 def _gait(scene, path, feet, final, free, last, ground, wishes=(), count=None):
     """The plainest plan whose legs reach and that stands on the wished feet. wishes are frames, counted from the start, and sides.
     count is how many footfalls it has to have."""
+    import numpy as np
     from motion_keys_solve import MAX_DROP
     best = None
     # "Three steps and stop" means three steps, and then the feet come together. Where the count has room for that too, it stays exact.
@@ -399,10 +449,37 @@ def _gait(scene, path, feet, final, free, last, ground, wishes=(), count=None):
         cost = (reaches, bool(hurry), round(max(0., tracks["deepest"]-MAX_DROP), 2), math.ceil(whip/5)+math.ceil(tight/.015), round(deep, 2),
                 len(unmet), more, clash, flip)
         if best is None or cost < best[0]:
-            best = cost, (tracks, swings, hurry, unmet, room, off)
+            best = cost, (tracks, swings, hurry, unmet, room, off), order
         if not (off or hurry or deep or whip or tight or unmet or clash):
             break
-    return best[1][:5]
+    tracks, swings, hurry, unmet, room, _ = best[1]
+    # Keep written footprints and counts. A check may limit a particular
+    # landing without ruling out the rhythm of the rest of the walk.
+    if (rules.rule() >= 64 and path.forward and not (free or last or hurry)
+            and path.distance > SINGLE and path.turned.sum() <= 115
+            and not (len(path.frames) == 2 and path.turned.sum() >= SWIVEL and tracks["skin"] < PASSED)
+            and len(swings) >= 3):
+        options = [] if unmet else [best[2]]
+        if not (count or path.placed or check_holds) and (wishes or not path.changing):
+            extra = _checked(path, wishes) if wishes else _spacing(path, best[2][1])
+            if extra:
+                options.insert(0, extra)
+        for order in options:
+            revised, steps, rushed = _plan(scene, path, feet, final, free, last, ground, *order, walking=True)
+            if rushed or any(step["land"]["land"]-step["leave"]["lift"] < 6 for step in steps):
+                continue
+            if check_holds and any(_held(scene.args, revised, s, path.frames[0], path.frames[-1]) for s in SIDES):
+                continue
+            if any(any(row["side"] == side and row["leave"]["lift"] < frame < row["land"]["land"]
+                       for row in steps) for frame, side in wishes):
+                continue
+            whip, gap, revised["skin"] = _legs(scene, path, revised)
+            if (whip <= WHIP and gap >= min(room, APART)-1e-6
+                    and np.abs(np.diff(revised["pelvis"][:, 1], 2)).max() < .012
+                    and revised["skin"] >= min(tracks["skin"], PASSED) and revised["deepest"] <= max(EASY, tracks["deepest"])):
+                revised["walking"] = True
+                return revised, steps, None, [], gap
+    return tracks, swings, hurry, unmet, room
 
 
 def _lines(track):
@@ -489,7 +566,7 @@ def _legs(scene, path, tracks):
     return most, min(room, float(_gap(tracks["feet"]["left"], tracks["feet"]["right"]).min())), float(skin.min())
 
 
-def _plan(scene, path, feet, final, free, last, ground, n, falls):
+def _plan(scene, path, feet, final, free, last, ground, n, falls, *, walking=False):
     """One journey on these steps: its tracks, its swings, and the number of steps and the frames they need if there are too few."""
     import numpy as np
     path.steps(n)
@@ -506,18 +583,50 @@ def _plan(scene, path, feet, final, free, last, ground, n, falls):
     def target(side, q, before):
         (x, _, z), facing = path.where(q), path.faces(q)
         wide = SIDES[side]*(WIDTH-(WIDTH-TRACK)*min(1., abs(towards(path.when(q), facing))))
+        if walking and not path.placed and path.turned.sum() > 15:
+            # Give the inside knee room as the other thigh crosses the bend.
+            wide += SIDES[side]*.06*min(1., path.turned.sum()/90.)
         # In a turn the inner foot opens further and the outer one does not come all the way round, or their toes meet.
         turn = facing-path.faces(before)
         facing += math.copysign(min(17., .6*max(0., abs(turn)-20)), turn*SIDES[side])*SIDES[side]
         a = math.radians(facing)
         return _foot((x+wide*math.cos(a), z-wide*math.sin(a)), ground, facing+5*SIDES[side])
-    lands = []
-    for k, (_, _, q) in enumerate(falls):
-        land = path.when(q)
+    # The distance and number of strides are fixed. Lengthening the ramps
+    # unconditionally would squeeze all the middle swings into too few frames.
+    clock = path.q
+    if walking and len(path.frames) > 2 and not path.changing and not path.checked:
+        # A waypoint fixes the time on each side of it. Spend only the
+        # spare time of the first and last stretches on starting and stopping.
+        spans = np.diff(path.frames).astype(float)
+        shares = np.diff(clock[path.frames-path.frames[0]])
+        spare = 2*(spans-np.maximum(14.5*n*shares, 21.2*path.far))
+        ramps = tuple(min(spans[i]*.6, target, max(8., spare[i])) for i, target in ((0, BUILD), (-1, BRAKE)))
+        clock = path._clock(spans, shares, ramps)
+    elif walking and len(path.frames) == 2:
+        # A ramp uses half its frames at cruising speed. Reserve a stride
+        # of at least 31 frames and room for the fastest part of the step.
+        cruise = max(15.5*n, 30*path.distance*(1+PULSE)/1.59)
+        spare = min(end, max(2*min(8., path.up), 2*(end-cruise)))
+        share = min(1., spare/(BUILD+BRAKE))
+        ramps = BUILD*share, BRAKE*share
+        clock = path._clock(np.array([end], float), [1.], ramps)
+    lands, marks = [], []
+    for k, (_, place, q) in enumerate(falls):
+        if walking and len(path.frames) == 2 and q < .999:
+            # The heel meets the floor about 30 cm ahead of the body.
+            step = (place-q)*2
+            lead = min(.62*step, max(.48*step, .31/path.distance))
+            marks.append(place-lead)
+            q = max(0., place-lead-.025*step)
+        land = int(np.searchsorted(clock, q-1e-9)) if walking else path.when(q)
+        if walking and not k:
+            land = max(10, land)
         if q > .999 and k:
             # The closing foot comes down as the body arrives, so that both stand when the next pose begins.
             land = min(end, max(min(end-2, lands[-1]+round(.95*max(12, lands[-1]-(lands[-2] if k > 1 else wait)))),
                                 lands[-1]+QUICKEST))
+            if walking:
+                land = min(end-2, max(end-SETTLE, lands[-1]+15))
         lands.append(min(end, max(land, (lands[-1] if lands else wait+1)+2)))
     tight, hurry = int(np.diff([wait, *lands]).min()), None
     if tight < QUICKEST:
@@ -537,6 +646,13 @@ def _plan(scene, path, feet, final, free, last, ground, n, falls):
         # Before the first foot leaves, the weight goes over to the other one.
         pace = land-since if k else min(land-since-5, lands[1]-land+1 if len(lands) > 1 else SWING)
         swing = min(SWING, max(4, round(.8*pace) if k else pace))
+        if walking:
+            if not k:
+                swing = max(7, min(swing, 12))
+            else:
+                swing = min(18, max(min(13, pace-2), pace-4))
+                if pace < 14 and path.turned.sum() > SWIVEL:
+                    swing = pace-1
         leave.update(lift=max(since+1, leave["land"]+1, land-swing), over=since)
         if free and not k and leave["height"] > ground+.04:
             leave.update(lift=wait+1, roll=leave["pitch"])           # It is in the air already.
@@ -548,15 +664,52 @@ def _plan(scene, path, feet, final, free, last, ground, n, falls):
         ahead = towards(land, foot["yaw"])
         size = min(1., math.dist(path.where(place)[[0, 2]], path.where(falls[k-1][1] if k else 0.)[[0, 2]])/.5)
         flat = max(0, min(FLATTEN, end-land-1)) if not foot["pitch"] else 0
-        foot.update(land=land, flat=flat, strike=-size*(STRIKE if ahead > 0 else BACK_STRIKE)*ahead if flat else 0.)
+        strike = HEEL_STRIKE if walking else STRIKE
+        if walking and k == len(falls)-1:
+            # The two feet arrive at the same progress, but the second still
+            # travels a full step. Let it land on its heel too.
+            size, strike, ahead = 1., CLOSE, path.along
+            if flat == 1 and end-land == 2:
+                flat = 2
+        foot.update(land=land, flat=flat, strike=-size*(strike if ahead > 0 else BACK_STRIKE)*ahead if flat else 0.)
         way = towards(leave["lift"], leave["yaw"])
         # A foot that waits on its toes goes back from there. It would scrape its heel if it rolled down first.
         leave.setdefault("roll", leave["pitch"] if leave["pitch"] > 5 and way < 0 else _leaving(way))
+        if walking and not k and not leave["pitch"]:
+            leave["roll"] = min(FIRST_ROLL, leave["roll"])
+        if walking and k == len(falls)-1:
+            leave["roll"] = min(LAST_ROLL, leave["roll"])
         stances[side].append(foot)
         swings.append(dict(side=side, leave=leave, land=foot))
     if last:
         _rest(path, stances, swings, OTHER[last], final, lands[-1], end, towards, ground)
-    return _tracks(scene, path, where, stances, swings, not last), swings, hurry and (len(falls), hurry)
+    if walking:
+        path.q = clock
+        if len(path.frames) == 2 and not hurry:
+            # Rounding alternate landings up by a whole frame can put one
+            # hip several centimetres farther over its heel than the other.
+            # Correct progress at the contacts, keeping the ends at rest.
+            knots = [0, *lands[:-1], end]
+            error = np.array([0., *marks, 1.])-clock[knots]
+            for i, (a, b) in enumerate(zip(knots, knots[1:])):
+                u = (clock[a:b]-clock[a])/(clock[b]-clock[a])
+                path.q[a:b] += error[i]+(error[i+1]-error[i])*u*u*(3-2*u)
+        # Speed up over the new support, slow down going into the next landing.
+        # Integrate the pulse from landing to landing. Leave authored knots fixed.
+        for a, b in zip(lands, lands[1:-1]):
+            if any(a < f-path.frames[0] < b for f in path.frames) or path.height(path.q[a])-ground < .95:
+                continue
+            phase = np.arange(1, b-a)/(b-a)
+            offset = .22*np.pi
+            pulse = (np.cos(offset)-np.cos(2*np.pi*phase+offset))/(2*np.pi)
+            amount = PULSE*(path.q[b]-path.q[a])
+            slope = np.diff(np.r_[0., pulse, 0.])
+            faster = slope > 0
+            room = 1.595/(30*path.distance)-np.diff(path.q[a:b+1])
+            amount = min(amount, max(0., (room[faster]/slope[faster]).min()))
+            path.q[a+1:b] += amount*pulse
+        where = np.array([path.where(q) for q in path.q])
+    return _tracks(scene, path, where, stances, swings, not last, walking=walking), swings, hurry and (len(falls), hurry)
 
 
 def _rest(path, stances, swings, side, final, since, end, towards, ground):
@@ -584,7 +737,7 @@ def _rest(path, stances, swings, side, final, since, end, towards, ground):
     swings.append(dict(side=side, leave=foot, land=goal, rest=True))
 
 
-def _roll(stance, end):
+def _roll(stance, end, *, walking=False):
     """Degrees the foot is rolled in every frame of its stance."""
     import numpy as np
     t = np.arange(stance["land"], stance.get("lift", end)+1.)
@@ -595,30 +748,44 @@ def _roll(stance, end):
     start = stance.get("settle", end)
     if "lift" in stance:
         # The heel starts to rise before the other foot lands.
-        early = round(.28*(done-stance["land"])) if stance["over"] > stance["land"]+6 else 0
+        early = round((.35 if walking else .28)*(done-stance["land"])) if stance["over"] > stance["land"]+6 else 0
+        if walking:
+            early = min(early, 8)
         start = max(stance["land"]+stance["flat"]+2, stance["over"]-early) if early else done-5
         start = max(stance["land"], min(done-1, start))
-    return pitch+(goal-stance["pitch"])*np.clip((t-start)/max(1, done-start), 0., 1.)**1.7
+    return pitch+(goal-stance["pitch"])*np.clip((t-start)/max(1, done-start), 0., 1.)**(1.45 if walking else 1.7)
 
 
-def _tracks(scene, path, where, stances, swings, closing):
+def _tracks(scene, path, where, stances, swings, closing, *, walking=False):
     """Lower the pelvis and raise the heels until every leg reaches in every frame. Nobody walks in a deep squat, so a
     leg that needs more than the limit stays short, and the report says so."""
     import numpy as np
     from motion_keys_solve import MAX_DROP, SIDES as LEGS, apply, body, ease, foot_height
     count, first = len(where), int(path.frames[0])
     end, yaw = count-1, np.array([path.faces(q) for q in path.q])
-    sway, sweep, low, high = _rhythm(path, swings, end, closing)
+    sway, sweep, low, high = _rhythm(path, swings, end, closing, walking=walking)
     side = np.radians(yaw)
-    full, spare = (LEG*sum(float(np.linalg.norm(scene.rest[j])) for j in LEGS["left"]["leg"][1:]))**2, 0.
+    reach = .9998 if walking else LEG
+    full, spare = (reach*sum(float(np.linalg.norm(scene.rest[j])) for j in LEGS["left"]["leg"][1:]))**2, 0.
     gone = 0.                                        # metres that the walk takes back of what stands added
     if np.any(path.written != path.at[:, 1]):
         # Who stands upright has straighter legs than who walks. What the height of the stand has added goes as the walk begins, and comes back where it ends.
         t = np.arange(count)
-        stands, added = ease(1.-np.minimum(t, end-t)/STANDS), where[:, 1]-[path.height(q) for q in path.q]
+        fade = min(STANDS, swings[0]["land"]["land"]-2) if walking else STANDS
+        stands, added = ease(1.-np.minimum(t/fade, (end-t)/STANDS)), where[:, 1]-[path.height(q) for q in path.q]
         spare, gone = added*stands, added*(1.-stands)
         where = np.stack((where[:, 0], where[:, 1]-gone, where[:, 2]), axis=1)
-        full = full*(1.+(STRAIGHT/LEG-1.)*stands)**2
+        full = full*(1.+(STRAIGHT/reach-1.)*stands)**2
+    if walking:
+        # Vault over the loaded leg, even where the walk starts from a
+        # slightly bent stand. Respect the height of a deliberate crouch.
+        rise = np.clip(1.011+scene.ground-where[:, 1], 0., .025)
+        rise *= ease((where[:, 1]-scene.ground-.95)/.035)
+        # The first and last swings join stationary poses at their written height.
+        middle = sorted(high)[1:-1]
+        for f in middle:
+            high[f] = -rise[f]-.001
+        low = {f: v-rise[f] for f, v in low.items()}
     p = np.stack((where[:, 0]+sway*np.cos(side), where[:, 1], where[:, 2]-sway*np.sin(side)), axis=1)
     turned = body(yaw+sweep, *scene.goal[first:first+count, 1:].T)
     hips = {s: p+apply(turned, scene.rest[LEGS[s]["leg"][0]]) for s in SIDES}
@@ -630,14 +797,14 @@ def _tracks(scene, path, where, stances, swings, closing):
 
     def standing(s, stance, pitch):
         return need(s, np.arange(stance["land"], stance["land"]+len(pitch)), *np.array([_ankle(stance, v) for v in pitch]).T, pitch)
-    rows = [(s, stance, _roll(stance, end)) for s in SIDES for stance in stances[s]]
+    rows = [(s, stance, _roll(stance, end, walking=walking)) for s in SIDES for stance in stances[s]]
     asked = np.full(count, -1.)
     for s, stance, pitch in rows:
         # The leg in front decides how low the body has to go.
         front = len(pitch) if "lift" not in stance else max(stance["flat"]+1, 2*len(pitch)//5)
         span = slice(stance["land"], stance["land"]+front)
         asked[span] = np.maximum(asked[span], standing(s, stance, pitch)[:front])
-    drop = np.minimum(_bob(asked, low, high, end), MAX_DROP+spare)
+    drop = np.minimum(_bob(asked, low, high, end, walking=walking), MAX_DROP+spare)
     for s, stance, pitch in rows:
         if stance.get("roll", 0.) <= 0 or stance["pitch"] < 0:
             continue
@@ -652,17 +819,205 @@ def _tracks(scene, path, where, stances, swings, closing):
                 break
             part[short] += 1.
         pitch[since:] = np.maximum.accumulate(part)
-    feet = {s: _swung(swings, s, [(stance, pitch) for side, stance, pitch in rows if side == s], count) for s in SIDES}
+    feet = {s: _swung(swings, s, [(stance, pitch) for side, stance, pitch in rows if side == s], count,
+                      walking=walking) for s in SIDES}
     _around(swings, feet)
     for s, track in feet.items():
-        asked = np.maximum(asked, need(s, np.arange(count), *track[:, :3].T, track[:, 4]))
-    drop = _bob(asked, low, high, end)
+        needed = need(s, np.arange(count), *track[:, :3].T, track[:, 4])
+        if walking:
+            for row in swings[:-1]:
+                land = row["land"]["land"]
+                if row["side"] == s and land-row["leave"]["lift"] >= 10:
+                    # Clearance is fitted to the knee below. Don't let the
+                    # heel pull the body down before it touches.
+                    needed[land-3:land] -= .012
+        asked = np.maximum(asked, needed)
+    drop = _bob(asked, low, high, end, walking=walking)
+    if walking:
+        # Fit the low point to the heel just touching, not to a fixed
+        # crouch. As the sole flattens the knee takes the load.
+        from scipy.interpolate import PchipInterpolator
+        keys = {0: drop[0], end: drop[-1], **high}
+        for row, f in zip(swings, sorted(low)):
+            land = row["land"]["land"]
+            keys[f] = max(asked[land]+.0025, low[f]-.010)
+        frames = sorted(keys)
+        curve = PchipInterpolator(frames, [keys[f] for f in frames])(np.arange(count))
+        for f in low:
+            # Give under load, then rise promptly over the planted foot.
+            stop = next(k for k in frames if k > f)
+            curve[f:stop] -= .004*np.sin(np.pi*np.arange(stop-f)/(stop-f))**2
+        drop = np.maximum(asked, np.convolve(np.pad(curve, 2, mode="edge"), [.1, .22, .36, .22, .1], mode="valid"))
+        # Spread a tight reach across neighbouring frames, keeping every
+        # ankle within reach and limiting vertical acceleration.
+        for k in range(1, 8):
+            cost = .0018*k*k
+            drop[k:] = np.maximum(drop[k:], asked[:-k]-cost)
+            drop[:-k] = np.maximum(drop[:-k], asked[k:]-cost)
+        for _ in range(24):
+            drop[1:-1] = np.maximum(drop[1:-1], .5*(drop[:-2]+drop[2:])-.0018)
+        # A steep valley in the height curve may need a gentler approach.
+        for _ in range(6):
+            if np.max(abs(np.diff(drop, 2))) < .006:
+                break
+            drop[1:-1] = np.maximum(asked[1:-1], drop[1:-1]+.25*np.diff(drop, 2))
     lowered = np.minimum(drop, MAX_DROP+spare)
     p[:, 1] -= lowered
+    if walking:
+        # Just before contact the foot is almost at full reach. A few
+        # millimetres of clearance here can change the knee by ten degrees.
+        for row in swings[:-1]:
+            side, land = row["side"], row["land"]["land"]
+            if land-row["leave"]["lift"] < 10:
+                continue
+            span = slice(land-7, land)
+            foot = feet[side][span]
+            gap = hips[side][span]-foot[:, :3]
+            gap[:, 1] -= lowered[span]+foot_height(body(foot[:, 3], foot[:, 4]), foot[:, 4])
+            length = sum(np.linalg.norm(scene.rest[j]) for j in LEGS[side]["leg"][1:])
+            # Unfold over the remaining seven frames. The heel still
+            # descends while the ankle changes its pivot from toe to heel.
+            bend = 2*np.arccos(min(1., np.linalg.norm(gap[0])/length))
+            angle = np.radians(4.)+(bend-np.radians(4.))*(np.arange(7, 0, -1)/7)**1.12
+            reach = length*np.cos(angle/2)
+            correction = gap[:, 1]-np.sqrt(np.maximum(0., reach**2-gap[:, 0]**2-gap[:, 2]**2))
+            foot[:, 1] = np.maximum(.005+row["land"]["height"], foot[:, 1]+np.clip(correction, -.012, .024))
     return dict(pelvis=p, heading=yaw+sweep, feet=feet, twist=-1.7*sweep, lowered=lowered+np.maximum(gone, 0.), deepest=float((drop-spare).max()))
 
 
-def _rhythm(path, swings, end, closing):
+def _reaching_low(pose, ground):
+    """Keep the arm's reach when a hand is aimed below the waist."""
+    for side in SIDES:
+        hand = pose.get(side+"Hand", {})
+        if hand.get("space", "world") == "world" and "position" in hand and hand["position"][1] < ground+1.:
+            return True
+    return False
+
+
+def _balance(gait, swings, hands, held, poses, ground):
+    """Drop the free hip, lean over the support and nod as it takes the load."""
+    import numpy as np
+    from scipy.interpolate import PchipInterpolator
+    from motion_keys_solve import ease
+    first, end = gait["startFrame"], gait["endFrame"]
+    frames = np.arange(first, end+1)
+    tilt, nod = {first: 0., end: 0.}, {first: 0., end: 0.}
+    for i, row in enumerate(swings):
+        mid = first+(row["leave"]["lift"]+row["land"]["land"])//2
+        land = first+row["land"]["land"]
+        tilt[mid] = SIDES[row["side"]]*(.55 if i in (0, len(swings)-1) else 1.)
+        nod[mid] = -1. if i else 0.
+        if i < len(swings)-1:
+            nod[land+2] = 1.
+    # Taper into hand placements and leave all grips in the solved frame.
+    free = ease((np.array(gait["pelvis"])[:, 1]-ground-.94)/.035)
+    for contact in held:
+        if contact["joint"].endswith("-hand") or contact["joint"] == "chest":
+            gap = np.maximum(contact["startFrame"]-frames, frames-contact["endFrame"])
+            free = np.minimum(free, ease(gap/16.))
+    for row in poses:
+        if any("position" in row.get(s+"Hand", {}) for s in SIDES) or "spine" in row and first < row["frame"] < end:
+            free = np.minimum(free, ease(abs(frames-row["frame"])/8.))
+    if not hands and any("position" in row.get(s+"Hand", {}) for s in SIDES for row in poses if first <= row["frame"] <= end):
+        free *= .35
+    for key, curve in (("tilt", tilt), ("nod", nod)):
+        knots = sorted(curve)
+        gait[key] = (free*PchipInterpolator(knots, [curve[f] for f in knots])(frames)).tolist()
+
+
+def _balance_rotations(gait, r):
+    """Counter the pelvis at the lower back and keep the solved gaze in world space."""
+    import numpy as np
+    from motion_keys_solve import body, inv, matrix, vector
+    tilt, nod = np.array(gait["tilt"]), np.array(gait["nod"])
+    hip = body(roll=2.8*tilt)
+    chest = body(pitch=2.4*nod, roll=-2.1*tilt)
+    back = vector(inv(hip) @ chest)
+    neck = vector(chest)
+    r[:, 0] = r[:, 0] @ hip
+    # Share the change over the spine and neck. Express each increment
+    # in the original parent's axes so the last one exactly cancels it.
+    parent = np.broadcast_to(np.eye(3), hip.shape)
+    for j, delta in enumerate((back*.5, back*.3, back*.2, -neck*.35, -neck*.35, -neck*.3), 1):
+        child = parent @ r[:, j]
+        r[:, j] = inv(parent) @ matrix(delta) @ child
+        parent = child
+
+
+def extend(gait, rotations, positions, sk):
+    """Open the knees to the planned height without moving the footprints.
+
+    The general limb solver keeps a reserve of length for a fast-moving
+    leg. Here both feet and the matching hip height are known every frame.
+    Keep its bend plane, the turn of the shin and the world angle of the foot.
+    """
+    import numpy as np
+    from motion_edit import _swing, _unit
+    from motion_keys_solve import SIDES as LEGS, apply, ease, foot_height, inv, offsets_of
+    start, end = gait["startFrame"], gait["endFrame"]
+    walking = end-start+1
+    span = slice(start, gait.get("standUntil", end)+1)
+    r, p, rest = rotations[span], positions[span], offsets_of(sk)
+    t = np.arange(len(p))
+    weight = ease(np.minimum(t, walking-1-t)/12.)
+    height = p[:, 1].copy()
+    height[:walking] += weight[:walking]*(np.array(gait["pelvis"])[:, 1]-height[:walking])
+    if "standUntil" in gait:
+        # Once both feet have landed, use the remaining reach of the
+        # straighter leg. Fade out before the next move or a lower pose.
+        stand = ease((t+start-gait["falls"][-1][1])/15.)
+        if span.stop < len(positions):
+            stand *= ease(t[::-1]/12.)
+        stand *= ease((height-gait["pelvis"][-1][1]+.012)/.009)
+        height += .012*stand
+    root = r[:, 0].copy()
+    _balance_rotations(gait, r[:walking])
+    legs, limits = [], []
+    for side in SIDES:
+        hip, knee, ankle = LEGS[side]["leg"]
+        top = root @ r[:, hip]
+        mid = top @ r[:, knee]
+        foot = mid @ r[:, ankle]
+        offset = apply(r[:, 0], rest[hip])
+        a, b = apply(top, rest[knee]), apply(mid, rest[ankle])
+        track = np.array(gait["feet"][side])
+        goal = p+apply(root, rest[hip])+a+b
+        target = track[:, :3].copy()
+        target[:, 1] += foot_height(foot[:walking], track[:, 4])
+        goal[:walking] += weight[:walking, None]*(target-goal[:walking])
+        l1, l2 = np.linalg.norm(rest[knee]), np.linalg.norm(rest[ankle])
+        # Include the actual tilt of the pelvis, also with breathing on.
+        flat = np.sum((goal-p-offset)[:, [0, 2]]**2, axis=1)
+        limit = goal[:, 1]-offset[:, 1]+np.sqrt(np.maximum(0., (.9998*(l1+l2))**2-flat))
+        height = np.minimum(height, limit)
+        limits.append(limit)
+        legs.append((hip, knee, ankle, top, mid, foot, offset, goal, l1, l2, a, b))
+    # A millimetre of lost reach near full extension can close a knee
+    # several degrees in a frame. Ease the bend into and out of the vault.
+    for _ in range(3):
+        for limit in limits:
+            bend = np.sqrt(np.maximum(0., limit-height)+.00017)
+            near = np.clip(np.maximum(bend[:-2], bend[2:])-.05, 0., .095)
+            height[1:-1] -= np.clip(near**2-bend[1:-1]**2, 0., .001)*weight[1:-1]
+    for _ in range(36):
+        acceleration = np.diff(height, 2)
+        height[1:-1] -= .25*np.maximum(0., -acceleration-.0036)*weight[1:-1]
+        excess = .25*np.maximum(0., acceleration-.0036)*weight[1:-1]
+        height[:-2] -= excess
+        height[2:] -= excess
+    p[:, 1] = height
+    for hip, knee, ankle, top, mid, foot, offset, goal, l1, l2, a, b in legs:
+        delta = goal-p-offset
+        d = np.linalg.norm(delta, axis=1, keepdims=True)
+        axis = delta/d
+        bend = _unit(np.cross(axis, np.cross(a, b)), r[:, 0, :, 2])
+        along = (l1*l1-l2*l2+d*d)/(2*d)
+        upper = axis*along+bend*np.sqrt(np.maximum(0., l1*l1-along*along))
+        top, mid = _swing(a, upper) @ top, _swing(b, delta-upper) @ mid
+        r[:, hip], r[:, knee], r[:, ankle] = inv(r[:, 0]) @ top, inv(top) @ mid, inv(mid) @ foot
+
+
+def _rhythm(path, swings, end, closing, *, walking=False):
     """The body shifts over the standing foot, the hips turn with the leg that swings, and nobody keeps one height."""
     import numpy as np
     from scipy.interpolate import PchipInterpolator
@@ -671,6 +1026,22 @@ def _rhythm(path, swings, end, closing):
     shift, sweep, low, high = {0: 0., end: 0.}, {0: 0., end: 0.}, {}, {}
     for k, row in enumerate(steps):
         lift, land, sign = row["leave"]["lift"], row["land"]["land"], SIDES[row["side"]]
+        if walking:
+            # Transfer weight while both feet are still planted. Sink into each
+            # new support, then rise as the other foot passes the standing leg.
+            mid = (lift+land)//2
+            shift[mid] = -SWAY*sign
+            if not k:
+                shift[1] = 0.
+                shift[max(6, lift-1)] = -TRANSFER*sign
+            high[mid] = -.012*size if k else 0.
+            if k+1 < len(steps):
+                interval = steps[k+1]["land"]["land"]-land
+                sweep[land] = -4.5*sign*size*path.along
+                low[land+round(.16*interval)] = .027*size
+            elif end-land >= 5:
+                shift[land] = -.016*sign
+            continue
         if 0 < (lift+land)//2 < end:
             shift[(lift+land)//2] = -.02*sign
         if land > lift+3:
@@ -680,14 +1051,19 @@ def _rhythm(path, swings, end, closing):
             continue
         sweep[land] = -4.5*sign*size*path.along
         low[land+1] = .003+.009*size
+    if walking:
+        for frame in path.frames[1:-1]-path.frames[0]:
+            shift[frame] = sweep[frame] = 0.
     return [PchipInterpolator(sorted(keys), [keys[f] for f in sorted(keys)])(np.arange(end+1)) for keys in (shift, sweep)]+[low, high]
 
 
-def _bob(need, low, high, end):
+def _bob(need, low, high, end, *, walking=False):
     """The body is lowest just after a landing and vaults over the standing leg. Never above what the legs allow."""
     import numpy as np
     from scipy.interpolate import PchipInterpolator
-    keys = {0: max(0., need[0]), end: max(0., need[-1]), **high, **{f: max(v, need[max(0, f-3):f+4].max()) for f, v in low.items()}}
+    # Leave a little knee flexion to absorb the load after the heel touches.
+    bend = .005 if walking else 0.
+    keys = {0: max(0., need[0]), end: max(0., need[-1]), **high, **{f: max(v, need[max(0, f-3):f+4].max()+bend) for f, v in low.items()}}
     drop, soft = PchipInterpolator(sorted(keys), [keys[f] for f in sorted(keys)])(np.arange(end+1)), [.1, .2, .4, .2, .1]
     if end > 4:
         drop = np.convolve(np.pad(drop, 2, mode="reflect", reflect_type="odd"), soft, mode="valid")
@@ -697,7 +1073,7 @@ def _bob(need, low, high, end):
     return drop+np.convolve(most, soft, mode="same")[4:-4]
 
 
-def _swung(swings, side, rows, count):
+def _swung(swings, side, rows, count, *, walking=False):
     """x, height of the sole, z, yaw and pitch of one foot for every frame."""
     import numpy as np
     from scipy.interpolate import PchipInterpolator
@@ -717,9 +1093,31 @@ def _swung(swings, side, rows, count):
         way = first+(last-first)*s[:, None]
         for c in (0, 1, 2):
             way[:, c] += h*(out[c]*u*(1-u)**2-into[c]*u*u*(1-u))
-        way[:, 1] += (.3*abs(last[1]-first[1])+.03*min(1., far/.1)+.03*min(1., far/1.1))*np.sin(np.pi*u)**1.25
         up, down = first[4], last[4]
         way[:, 4] = PchipInterpolator([0., .12, .5, .8, 1.], [up, 1.05*up, .3*up+.1*down, .9*down, down])(u)
+        if walking:
+            # Most clearance is needed just after toe-off. When the heel comes
+            # forward the ankle is already low, with the toe still turning up.
+            peak = .033 if row is swings[0] else .054*min(1., far/.9)
+            clearance = peak*(1.5-u)**2*np.sin(np.pi*u)**2
+            if row is swings[0] and h < 10:
+                # On a short first swing, passing through flat in one
+                # frame would take the ankle down too quickly.
+                clearance += .008*np.exp(-((u-.57)/.12)**2)
+            if row is not swings[0]:
+                # The ball follows the rising heel. Carry the toes up until
+                # the heel touches, without changing the strike angle.
+                # Start unfolding the shin gradually, before the ankle
+                # reaches the fastest part of its arc.
+                clearance *= 1.+.45*np.clip(1.-u/.35, 0., 1.)
+                clearance += .012*np.sin(np.pi*u)*(1.-u)
+            if row is swings[-1]:
+                clearance = .031*np.sin(np.pi*u)**2
+            # The heel is still travelling one frame before contact.
+            toes = TOE_UP*(1.-np.cos(np.radians(np.maximum(way[:, 4], 0.))))
+            way[:, 1] = first[1]+(last[1]-first[1])*s+np.maximum(clearance, .005+toes)
+        else:
+            way[:, 1] += (.3*abs(last[1]-first[1])+.03*min(1., far/.1)+.03*min(1., far/1.1))*np.sin(np.pi*u)**1.25
         track[a+1:b] = way
     return track
 
@@ -1154,6 +1552,10 @@ def expand(args, scene=None, gestures=()):
         if hurry:
             notes.append(f"{hurry[0]} steps do not fit {between} ({path.distance*args.get('characterScale', 1.):.1f} m, {path.turned.sum():.0f} degrees). "
                          f"Give it about {hurry[1]} frames.")
+        level = rules.rule() >= 64 and path.forward and path.turned.sum() < 1. and min(path.written)-ground >= .98-1e-6
+        if (level and not hurry and not last and not _alone(rows[0]) and len(steps) >= 3
+                and final_frame-first < 35+max(14.5*(len(steps)-1), 21.2*path.distance)):
+            notes.append(f"People usually take {1.15+1.25*path.distance:.1f} seconds to walk from rest to rest {between}.")
         if room < CROSSED:
             notes.append(f"One leg passes through the other {between}, because the body turns while it travels another way. "
                          "Turn on the spot first with move=turn, then walk where it faces.")
@@ -1181,7 +1583,24 @@ def expand(args, scene=None, gestures=()):
         beats, reaching = steps if last else steps[:-1], []
         for hand in hands:
             # The arms go against the legs.
-            arc = [(first+row["land"]["land"], _swing(hand, size if hand != row["side"] else -size, lean)) for row in beats]
+            reach = .9*size if gait.get("walking") else size
+            if gait.get("walking"):
+                # Shorter intervals between beats leave less time to swing.
+                pace = min(b["land"]["land"]-a["land"]["land"] for a, b in zip(beats, beats[1:]))
+                reach *= min(1., max(.95, pace/16.))
+            arc = [(first+row["land"]["land"], _swing(hand, reach if hand != row["side"] else -reach, lean)) for row in beats]
+            if level or gait.get("walking"):
+                # A hand key can lie between two footsteps. Leave at least
+                # eight frames for the reach and taper the preceding swing.
+                targets = [p["frame"] for p in arms if "position" in p.get(hand+"Hand", {})]
+                if targets:
+                    faded = []
+                    for frame, point in arc:
+                        gap = min(abs(frame-f) for f in targets)
+                        if gap >= 8:
+                            weight = _smooth((gap-8)/8)
+                            faded.append((frame, [a+(b-a)*weight for a, b in zip(_swing(hand, 0., lean), point)]))
+                    arc = faded
             until = _swing_until(scene, arms, arm_at[final_frame], hand, arc, lean)
             for frame, point in arc:
                 if frame <= until:
@@ -1195,12 +1614,20 @@ def expand(args, scene=None, gestures=()):
                     put(final_frame, **{key: dict(poses[end].get(key, {}), relax=True)})
             else:
                 reaching.append(hand)
-        if twists and path.along > .5:
+        counter = twists
+        if rules.rule() >= 64 and path.forward and "base" not in args:
+            written = args.get("_writtenTwists")
+            counter = not any("source" in p.get("pose", {}) or
+                              ("twistDegrees" in p.get("spine", {}) and "auto" not in p and
+                               (written is None or p["frame"] in written))
+                              for p in arms if path.depart < p["frame"] < path.arrive)
+        if counter and path.along > .5:
             for row in beats:
                 land = row["land"]["land"]
                 put(first+land, spine=dict(twistDegrees=round(float(gait["twist"][land]), 2)))
             for row in (rows[0], rows[-1]):
-                row["spine"] = dict(row.get("spine", {}), twistDegrees=0.)
+                if rules.rule() < 64 or "twistDegrees" not in row.get("spine", {}):
+                    row["spine"] = dict(row.get("spine", {}), twistDegrees=0.)
         for side in SIDES:
             row = gait["feet"][side][-1]
             # The free foot of a body that stands on the other one has its own place.
@@ -1214,10 +1641,21 @@ def expand(args, scene=None, gestures=()):
                           holds=_holds(first, gait["feet"], ground)))
         if reaching:
             gaits[-1]["reaching"] = reaching
+        if gait.get("walking"):
+            gaits[-1]["walking"] = True
+            _balance(gaits[-1], steps, hands, held, arms, ground)
+            if (rows[-1].get("lifted") and not rows[-1].get("move") and not _reaching_low(rows[-1], ground)
+                    and all(abs(final[s]["height"]-ground) < .005 and not final[s]["pitch"] for s in SIDES)):
+                until = next((p["frame"] for p in arms[arm_at[final_frame]+1:] if p.get("move") or _reaching_low(p, ground) or
+                              "position" in p.get("pelvis", {}) and not p.get("lifted") or
+                              any(s+"Foot" in p for s in SIDES)), len(scene.p)-1)
+                gaits[-1]["standUntil"] = until
     merged = dict(zip(frames, poses))
     for frame, fields in extra.items():
         if frame in merged:
             # What the caller wrote always wins, and the gait itself knows how the feet move.
+            if rules.rule() >= 64 and fields.get("spine", {}).keys() == {"twistDegrees"} and "spine" in merged[frame]:
+                merged[frame]["spine"] = {**fields["spine"], **merged[frame]["spine"]}
             merged[frame].update({k: v for k, v in fields.items() if k not in merged[frame]
                                   and k not in ("name", "support", "leftFoot", "rightFoot")})
         else:
