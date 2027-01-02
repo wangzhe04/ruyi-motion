@@ -5,7 +5,7 @@ import ast
 # License texts and the map of which file uses which; every engine bundle ships all three.
 LICENSES = ("LICENSE", "LICENSE-APACHE", "LICENSING.md")
 RUNTIME = (
-    "motion_library.py", "motion_base_edit.py", "motion_grip_layout.py", "motion_scene_layout.py", "motion_versions.py",
+    "motion_library.py", "motion_text.py", "motion_base_edit.py", "motion_grip_layout.py", "motion_scene_layout.py", "motion_versions.py",
     "motion_acceleration.py", "motion_selfclip_cuda.py", "motion_cpu_slots.py", "motion_landings.py", "motion_relative.py",
     "motion_surface_check.py", "motion_surface_fit.py", "motion_surface_trace.py", "motion_surface_palm.py", "motion_prop_support.py", "motion_task.py",
     "motion_way_path.py", "motion_seat_approach.py", "motion_load_clearance.py", "motion_corner.py", "motion_inside.py", "motion_reminders.py", "motion_hand_path.py", "motion_grasp.py", "motion_grasp_fit.py",

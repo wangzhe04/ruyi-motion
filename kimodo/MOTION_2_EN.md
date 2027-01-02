@@ -1110,6 +1110,8 @@ Hand-authored poses are accurate, and the model's intermediate motion is more na
 
 For several actions write `text` as `[{"frame":0,"text":"…"},{"frame":84,"text":"…"}]`, each part at least 30 frames long. `samples` is how many drawings to choose from, 2 by default. This needs the motion model and takes minutes; the model is not loaded while the poses do not pass. It does not go together with `base` or `draft`.
 
+`kimodo_generate` and `between` read the text model one layer at a time. Allow about 4 GiB of free memory for text in addition to the motion model, including the page file on Windows. All sentences in a request share one pass. When you revise a motion, the studio can reuse cached features for unchanged sentences.
+
 To choose a sample yourself, take the steps one by one:
 
 1. Use `motion_keyframe` to adjust the key poses until they pass, and review them.

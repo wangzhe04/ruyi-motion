@@ -313,9 +313,9 @@ class Between(unittest.TestCase):
             self.assertFalse([name for name in os.environ if name.upper().endswith("_PROXY")])
 
     def test_too_little_memory_is_called_that(self):
-        with mock.patch.object(between, "_left", lambda: 6.):
+        with mock.patch.object(between, "_left", lambda: 2.):
             _, report, _, _ = self.take(dict(REACH, between=SAID), mock.Mock(side_effect=ValueError("Can't find 'adapter_config.json'")))
-        self.assertIn("6 GB of memory left", report["keys"]["between"]["why"])
+        self.assertIn("2 GiB of memory left", report["keys"]["between"]["why"])
         self.assertIn("Close other programs", report["keys"]["between"]["why"])
 
     def test_a_goal_that_was_reached_stays_reached(self):

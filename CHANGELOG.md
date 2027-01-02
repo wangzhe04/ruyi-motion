@@ -8,6 +8,7 @@
 - 写了 `steps` 而那个步数会让腿够不着时，引擎多走一步把脚收拢。步数够用时照写的走。
 - 提示直接给数：够不到时写明躯干要前倾几度，或骨盆往哪边移几厘米（两只手只给一个移法，前面有家具挡着就不给）；手陷进箱子时给出该写的坐标；脚跟必须抬起时不再劝你踩平，并说明想踩平要把骨盆往后移多少；东西自己飞走时点名哪些姿势漏写了手。
 - 姿势通过后，把同一个 `motion_keyframe` 请求加上 `"between":{"text":"…"}` 再发一次，模型补出姿势之间的自然动作，手、脚、步子和拿着的东西留在原位。过不了检查就少用一些，或交回原来那版。见 `result.keys.between`。
+- `kimodo_generate` 和 `between` 逐层读取文字模型，建议在动作模型之外再留约 4 GiB 内存。修改动作时可以复用相同句子的缓存结果。
 - `kimodo_status` 可加 `view="focus"`，先看没达到的目标、互相冲突的写法、帧号和下一步。`view="edits"` 给出试算过的改法。
 - `kimodo_review` 可加 `quick=true`，几张关键画面直接随回答返回，不用 Blender。再加 `film=true` 另出 MP4。
 - 修好了看图和重新评分里手持物的角度：剑、杯子这类细长的东西会在拳头里倾斜，以前没算进去，能画歪 50 度以上，也会误报穿模。导出的动作和物体文件一直是对的。旧作品重新看图或评分也会按正确的角度来。
@@ -44,6 +45,7 @@
 - With `steps`, one more step closes the feet where the written number would overreach. Where the number is enough it is kept.
 - Notes give the number to write: how many degrees the trunk has to lean for a hand that stays short, or by how much the pelvis has to move (one move for both hands, none where furniture stands in the way), the place for a hand inside a box, how far back the hips have to go for a flat foot where the heel has to come up, and which poses left the hands out when a thing flies off by itself.
 - When the poses pass, send the same `motion_keyframe` request with `"between":{"text":"…"}`: a model draws natural movement between them, and hands, feet, steps and held things keep their places. If a check fails, less of it is used, or the take of the poses alone comes back. See `result.keys.between`.
+- `kimodo_generate` and `between` read the text model one layer at a time and reuse cached features for repeated sentences. Allow about 4 GiB for text in addition to the motion model.
 - `kimodo_status` takes `view="focus"` for missed goals, conflicting fields, frames and the next step, and `view="edits"` for changes that were tried.
 - `kimodo_review` takes `quick=true` and returns a few key pictures in the answer, without Blender. Add `film=true` for an MP4.
 - Pictures and scores of a finished motion now show held things at their true angle. A long thing such as a sword or a cup leans in the fist, which was left out before: it could be drawn more than 50 degrees askew and be reported as going through the body. The delivered motion and object files were right all along. Older motions are shown right as well when you look at them again.

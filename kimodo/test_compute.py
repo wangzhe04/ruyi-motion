@@ -34,6 +34,18 @@ class MotionGPU(unittest.TestCase):
         self.cuda.empty_cache.assert_called_once()
         self.assertEqual(compute.snapshot()["state"], "idle")
 
+    def test_drawing_budgets_one_layer_beside_the_motion_model(self):
+        for free, bf16, expected in ((4608, True, "cuda"), (4607, True, "cpu"), (12000, False, "cpu")):
+            with self.subTest(free=free, bf16=bf16):
+                os.environ["TEXT_ENCODER_DEVICE"] = "cuda"
+                self.cuda.mem_get_info.return_value = free << 20, 16000 << 20
+                self.cuda.is_bf16_supported.return_value = bf16
+                args = dict(device="cuda", segments=[dict(text="Walk.")])
+                result = engine.run_model(args, print, lambda device: {})["compute"]
+                self.assertEqual(result["device"], "cuda")
+                self.assertEqual(result["encoder"], expected)
+                self.assertEqual(result["estimateMiB"], 4096 if expected == "cuda" else 2048)
+
     def test_vram_limit_fails_before_load(self):
         self.cuda.mem_get_info.return_value = 1600 << 20, 16000 << 20
         with self.assertRaisesRegex(RuntimeError, "GPU preflight"):
