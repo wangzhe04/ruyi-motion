@@ -5,6 +5,7 @@ import re
 import motion_rules
 
 SIDES = ("left", "right")
+LOW = .06                       # Metres over which a hand stops above the floor.
 UPRIGHT = math.cos(math.radians(20))
 
 
@@ -171,7 +172,9 @@ def _path(body, shoulder, knee, sign, frames):
         out = np.minimum(.38, width+extra)
         fall = np.sqrt(.622**2-out**2-ahead**2)
         target = shoulder+across*out[:, None]+ahead*forward
-        target[:, 1] = np.maximum(shoulder[:, 1]-fall, body.ground+.15)
+        # All at once, the elbow would open within a frame when somebody quick comes up again.
+        above = shoulder[:, 1]-fall-body.ground-.15
+        target[:, 1] = body.ground+.15+.5*(above+np.sqrt(above**2+LOW**2))
         path = np.stack([shoulder[at]+(target[at]-shoulder[at])*w for w in (.45, .7, .9, 1., 1.16)], axis=1)
         for row in body.args.get("obstacles", ()):
             local = path

@@ -252,6 +252,21 @@ class IdleTests(test_motion_keys.KeyTests):
         self.assertGreater(palm[12, 1], .12)
         motion_keys.verify(data, args, result)
 
+    def test_the_elbow_does_not_snap_open_when_a_quick_bend_comes_up(self):
+        """The hand hangs just above the floor and the body rises 4 cm in one frame."""
+        def row(frame, y, z, pitch, lean, hand, ease="smooth"):
+            return dict(frame=frame, pelvis=dict(position=[0, y, z], pitchDegrees=pitch, yawDegrees=0), spine=dict(leanDegrees=lean), leftHand=hand, ease=ease)
+        rest, near = dict(relax=True), dict(position=[.33, .5, .16], palm="inward", fingers="relaxed")
+        report, _, tracks = self.author(frames=48, layers=dict(alive=.6), flow=dict(start=True, end=True), poses=[
+            row(0, 1.008, 0, 0, 2, rest), row(7, .88, -.07, 32, 38, rest), row(12, .78, -.085, 43, 44, rest), row(17, .69, -.1, 52, 48, near), row(20, .68, -.1, 53, 49, near, "hold"),
+            row(25, .72, -.1, 48, 42, dict(near, position=[.31, .58, .17])), row(34, .96, -.02, 12, 14, rest), row(41, 1.008, 0, 0, 2, rest), row(47, 1.008, 0, 0, 2, rest, "hold")])
+        self.assertIn("left hand at frames 17, 20, 25", report["keys"]["idle"])
+        _, upper, lower, wrist = solver.SIDES["left"]["arm"]
+        bones = [np.diff(tracks["posed_joints"][:, pair], axis=1)[:, 0] for pair in ([upper, lower], [lower, wrist])]
+        one, two = (way/np.linalg.norm(way, axis=1, keepdims=True) for way in bones)
+        bend = np.degrees(np.arccos(np.clip((one*two).sum(1), -1, 1)))
+        self.assertLess(np.abs(np.diff(bend))[17:30].max(), 16.)
+
     def test_the_answer_says_which_written_points_were_moved(self):
         args = motion_keys.prepared(bend())
         job = self.home/"jobs"/("d"*32)
