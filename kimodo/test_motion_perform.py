@@ -53,6 +53,8 @@ class TakeTests(test_motion_keys.KeyTests):
         job = self.home / "jobs" / f"{self.count:032x}"
         job.mkdir()
         result = perform.perform(job, dict(args, source=name), lambda stage: None)
+        # A receipt with loop makes every file of the take a closed cycle. Only motion_loop closes one.
+        self.assertNotIn("loop", result)
         data = engine.arrays(job / "motion.npz")
         return result, data, pose_tracks(data["local_rot_mats"].astype(float), data["root_positions"].astype(float), SK, 30), job
 

@@ -82,7 +82,8 @@ class RequestTests(unittest.TestCase):
             scene = dict(frames=count, touches=[])
             self.assertEqual(picture.wanted(dict(film=False, fps=24, frames=[frame]), scene)[2], [frame])
             self.assertEqual(picture.wanted(dict(film=False, frames=[count]), scene)[2], [count-1])
-        self.assertEqual(picture.wanted(dict(film=False, start=0, seconds=1, frames=[62]), dict(frames=63, touches=[]))[2], [29])
+        with self.assertRaises(ValueError):
+            picture.wanted(dict(film=False, start=0, seconds=1, frames=[62]), dict(frames=63, touches=[]))
 
     def refuse(self, text, args):
         with self.assertRaisesRegex(ValueError, text):

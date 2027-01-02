@@ -23,11 +23,13 @@ class SheetFrameTests(unittest.TestCase):
         self.assertEqual(plugin.review_window(dict(start=1, seconds=5), 60), (30, 59))
 
     def test_frames_after_the_film_use_its_last_sample(self):
-        near = dict(seconds=2, frames=[60, 62, 65])
-        notes = []
-        self.assertEqual(plugin.check_sheet_frames(near, 300, notes=notes), [59])
+        near, notes = dict(frames=[60, 62, 65]), []
+        self.assertEqual(plugin.check_sheet_frames(near, 60, notes=notes), [59])
         self.assertEqual(near["frames"], [59])
         self.assertEqual(len(notes), 3)
+        # The clip has these, so another picture would pass for them.
+        with self.assertRaisesRegex(ValueError, "Frame 60 .*frames 0 to 59"):
+            plugin.check_sheet_frames(dict(seconds=2, frames=[60, 62, 65]), 300)
         for frames in ([0, 69, 70, 72], [90], [3, 500]):
             self.assertEqual(plugin.check_sheet_frames(dict(frames=frames), 70)[-1], 69)
         with self.assertRaisesRegex(ValueError, "Frame 29 is not in the film. It shows frames 30 to 44"):
