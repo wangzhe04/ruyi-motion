@@ -2143,8 +2143,13 @@ def read_back(keys, asked, args, notes, tracks, sk, base=None, *, selection=None
         seen = dict(asked, objects=foreign(asked.get("objects", ()), asked.get("contacts", ()))) if asked.get("partners") else asked
         return motion_grasp.both_hands(of_request(seen, tracks, sk, keys.get("parts")), a, b)
 
+    def quiet(a, b):
+        """Arms that the engine itself draws in between two things, or that carry something."""
+        return (any(g["startFrame"] <= b and a <= g["endFrame"] and g["startFrame"] in args.get("_approaches", ()) for g in args.get("gait", ())) or
+                bool(asked.get("objects") and asked.get("obstacles")) and loaded(a, b))
+
     notes, beat = motion_readback.acting(tracks, sk, runs=[(g["startFrame"], g["endFrame"]) for g in args.get("gait", ()) if g.get("run")],
-                                         loaded=loaded if motion_rules.rule() >= 63 and asked.get("objects") and asked.get("obstacles") else None,
+                                         loaded=quiet if motion_rules.rule() >= 64 else loaded if motion_rules.rule() >= 63 and asked.get("objects") and asked.get("obstacles") else None,
                                          **sized(motion_readback.acting, args))
     if base is None:
         notes = motion_readback.by_hand(tracks, sk, planned=planned, **sized(motion_readback.by_hand, args))+notes

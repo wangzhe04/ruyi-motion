@@ -629,7 +629,7 @@ class Auto(KeyTests):
         self.assertTrue(plan["ready"])
         self.assertFalse([pose for pose in plan["poses"] if "support" in pose])        # It would hold the feet.
         self.assertIn("way auto finds pelvis, spine and feet", plan["next"])
-        with self.assertRaisesRegex(ValueError, r"poses\[0\]\.support \(frame 0\).*poses\[1\]\.support \(frame 45\).*pelvis@seat"):
+        with self.assertRaisesRegex(ValueError, r"poses\[0\]\.support \(frame 0\) and 1 more are missing.*pelvis@seat"):
             motion_plan.plan(dict(poses=[dict(frame=0), dict(frame=45)]))
         manual = motion_plan.plan(dict(poses=[dict(frame=f, support=["left-foot@ground", "right-foot@ground"]) for f in (0, 45)]))
         self.assertTrue(manual["ready"])

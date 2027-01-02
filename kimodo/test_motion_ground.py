@@ -337,6 +337,22 @@ class GroundTests(test_motion_keys.KeyTests):
         self.assertLess(angle[80:].max(), 55.)
         self.assertFalse(any(hit["part"].startswith("left-") for hit in result["keys"]["clearance"]))
 
+    def test_released_hands_of_somebody_on_the_floor_lie_on_it(self):
+        """relax was taken for a written place, so these arms were not held up, and the take failed for hands that the engine had put 4 to 7 cm into the floor itself."""
+        for said in (dict(relax=True), None):
+            for pitch in (-15, 0, 15):
+                feet = {side+"Foot": dict(position=[x, 0, .45]) for side, x in (("left", .13), ("right", -.13))}
+                sitting = dict(support=["pelvis@ground", "left-foot@ground", "right-foot@ground"], pelvis=dict(position=[0, .2, 0], pitchDegrees=pitch), spine=dict(leanDegrees=25), **feet,
+                               **({"leftHand": said, "rightHand": said} if said else {}))
+                result, _, tracks = self.author(**motion_keys.prepared(dict(frames=46, poses=[dict(sitting, frame=f) for f in (0, 45)])))
+                with self.subTest(said=said, pitch=pitch):
+                    self.assertTrue(result["keys"]["passed"], result["keys"]["warnings"])
+                    self.assertGreater(min(low(tracks, side+"-hand").min() for side in ("left", "right")), -.02)
+        # A hand that somebody puts too low stays there, and is told.
+        low_hand = dict(sitting, rightHand=dict(position=[-.35, -.02, .1]))
+        result, _, _ = self.author(**motion_keys.prepared(dict(frames=46, poses=[dict(low_hand, frame=f) for f in (0, 45)])))
+        self.assertIn("The right hand is", str(result["keys"]["warnings"]))
+
     def test_a_shoulder_roll_keeps_its_hands_and_sets_them_down_without_a_jolt(self):
         """The hips came down to the floor by 3.6 cm, and hands and feet that are written from the hips stayed behind. The left hand rose by 2 cm in one frame, which turned its arm by 24 degrees."""
         request = json.loads((Path(motion_keys.__file__).parent/"guide/examples/combat-roll-forward.json").read_text("utf8"))["request"]

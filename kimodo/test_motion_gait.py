@@ -58,10 +58,14 @@ def tilt(tracks, side):
 
 
 class WalkTests(KeyTests):
-    def clean(self, result, tracks):
+    def clean(self, result, tracks, timing=None):
         keys = result["keys"]
         self.assertTrue(keys["passed"], keys["warnings"])
-        self.assertEqual(keys["warnings"], [])
+        expected = []
+        if timing:
+            seconds, start, end = timing
+            expected.append(f"People usually take {seconds:.1f} seconds to walk from rest to rest between frames {start} and {end}.")
+        self.assertEqual(keys["warnings"], expected)
         self.assertEqual({row["toleranceMetres"] for row in keys["contacts"]}, {motion_keys.PIN})
         for side in LEG:
             self.assertLess(slip(tracks, side), .001)
@@ -78,8 +82,12 @@ class WalkTests(KeyTests):
         for end in ENDS:
             for far, speed in ((1., .7), (1.5, 1.), (2., 1.), (2.5, .7), (4., 1.2)):
                 with self.subTest(end=end, metres=far, speed=speed):
-                    result, _, tracks = self.author(poses=[pose(0, move="walk"), pose(round(far/speed*30), z=far, end=end)])
-                    self.clean(result, tracks)
+                    frames = round(far/speed*30)
+                    result, _, tracks = self.author(poses=[pose(0, move="walk"), pose(frames, z=far, end=end)])
+                    # Of the two-foot arrivals only 2.5 m in 107 frames is above
+                    # the fifth percentile of recorded rest-to-rest times (75.955%).
+                    timing = (1.15+1.25*far, 0, frames) if end == "both" and far != 2.5 else None
+                    self.clean(result, tracks, timing)
                     height = tracks["root_positions"][:, 1]
                     self.assertTrue(.009 < height[0]-height.min() < .05, height[0]-height.min())
                     # It walks upright: recorded people bend the straighter knee by 6 to 22 degrees in the middle.
@@ -99,13 +107,13 @@ class WalkTests(KeyTests):
                                 pose(80, 1.6, 1.6, 90.)])):
             with self.subTest(name):
                 result, _, tracks = self.author(poses=poses)
-                self.clean(result, tracks)
+                self.clean(result, tracks, (3.9, 39, 110) if name == "turn, then walk" else None)
                 for side in LEG:
                     self.assertLess(rotation_steps(tracks["global_rot_mats"][:, [LEG[side][2]]]).max(), 22.)
 
     def test_a_walk_reads_like_a_person(self):
         result, _, tracks = self.author(poses=[pose(0, move="walk"), pose(110, z=4.)])
-        self.clean(result, tracks)
+        self.clean(result, tracks, (6.15, 0, 110))
         steps = [(row["foot"], row["frame"]) for row in result["keys"]["steps"]]
         self.assertEqual(len({side for side, _ in steps[::2]} | {side for side, _ in steps[1::2]}), 2)
         self.assertTrue(all(a[0] != b[0] for a, b in zip(steps, steps[1:])))
@@ -163,7 +171,7 @@ class WalkTests(KeyTests):
 
     def test_a_heading_that_is_left_out_stays_as_it_was(self):
         result, _, tracks = self.author(poses=[pose(0, yaw=90., move="walk"), pose(75, x=2., yaw=None)])
-        self.clean(result, tracks)
+        self.clean(result, tracks, (3.65, 0, 75))
         for joint in (0, LEG["left"][2], LEG["right"][2]):
             self.assertAlmostEqual(heading(tracks, joint)[-1], 90., delta=6.)
 
@@ -172,7 +180,7 @@ class WalkTests(KeyTests):
             pose(0, leftFoot=dict(position=[.12, 0., .08], yawDegrees=12.),
                  rightFoot=dict(position=[-.1, 0., -.08], yawDegrees=-8.)),
             pose(20, z=.02, move="walk"), pose(85, z=2.)])
-        self.clean(result, tracks)
+        self.clean(result, tracks, (3.625, 20, 85))
         first = {side: min(row["frame"] for row in result["keys"]["steps"] if row["foot"] == side) for side in LEG}
         self.assertGreater(abs(first["left"]-first["right"]), 7)
         for side in LEG:

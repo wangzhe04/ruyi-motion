@@ -38,9 +38,9 @@ def cup(up=(-.06, .20, .24), said="Drink", yaw=0):
 
 def sitting(over=.05, **more):
     """Somebody on a chair with the hands `over` metres above the thighs."""
-    pose = lambda f: dict(frame=f, pelvis=dict(position=[0, .54, -.1]), support=["pelvis@chair", "left-foot@ground", "right-foot@ground"],  # noqa: E731
+    pose = lambda f: dict(frame=f, pelvis=dict(position=[0, .648, -.1]), support=["pelvis@chair", "left-foot@ground", "right-foot@ground"],  # noqa: E731
                           leftFoot=dict(position=[.12, 0, .38]), rightFoot=dict(position=[-.12, 0, .38]),
-                          leftHand=dict(position=[.12, .59+over, .2], palm=[0, -1, 0], fingers="open"), rightHand=dict(position=[-.12, .59+over, .2], palm=[0, -1, 0], fingers="open"))
+                          leftHand=dict(position=[.12, .64+over, .2], palm=[0, -1, 0], fingers="open"), rightHand=dict(position=[-.12, .64+over, .2], palm=[0, -1, 0], fingers="open"))
     return dict(dict(frames=70, layers=dict(alive=0), obstacles=[CHAIR], poses=[pose(0), pose(69)]), **more)
 
 
@@ -95,7 +95,7 @@ class Takes(KeyTests):
         rows = [text for text in result["keys"]["warnings"] if "m over the thigh in frames" in text]
         self.assertEqual(len(rows), 2, result["keys"]["warnings"])
         self.assertAlmostEqual(float(re.search(r"stays ([\d.]+) m", rows[0])[1]), .05, delta=.025)
-        self.assertIn("the palm would be at [0.12, 0.59, 0.20]", rows[0])
+        self.assertIn("the palm would be at [0.12, 0.64, 0.20]", rows[0])
         self.assertTrue(result["keys"]["passed"], result["keys"]["warnings"])
         motion_keys.verify(data, args, result, new=True)
         with motion_rules.by(63):
@@ -104,7 +104,7 @@ class Takes(KeyTests):
     def test_a_hand_that_lies_or_has_something_to_do(self):
         table = dict(name="table", boxMin=[-.4, .62, .1], boxMax=[.4, .66, .6])
         # The hands are 7 cm over the thighs and 4 cm over a book that lies on them. To lower them would push them through it.
-        book = dict(name="book", boxMin=[-.2, .595, .1], boxMax=[.2, .62, .35])
+        book = dict(name="book", boxMin=[-.2, .645, .1], boxMax=[.2, .67, .35])
         moving = sitting()
         moving["poses"].insert(1, dict(frame=20, leftHand=dict(position=[.3, 1.1, .3]), rightHand=dict(position=[-.3, 1.1, .3])))
         moving["poses"].insert(2, dict(frame=45, leftHand=dict(position=[.1, .9, .4]), rightHand=dict(position=[-.1, .9, .4])))

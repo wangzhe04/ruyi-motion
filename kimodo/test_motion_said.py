@@ -255,6 +255,7 @@ SAMPLES = [
       part="right-hand", object="drawer", away=.168),
     S("No hand is assigned to 'door'. At frame 12 the nearest palm (left-hand) is 0.640 m from the part. Add a hand contact or set mechanism.powered if it moves on its own.", "no_hand_assigned", .64, "m",
       part="left-hand", object="door"),
+    S('No steps from frame 0 to 90, although the body travels 2.0 m: the feet stay where they stand. Write "move":"walk" in the pose at frame 0, and the steps are made for it.', "steps_missing", 2., "m"),
     S("People usually take 4.0 seconds to walk from rest to rest between frames 0 and 80.", "walk_hurried", 4., "s"),
     S("The left hand was taken for idle at frame 40 and hangs 0.22 m from its place. Write fingers or a contact for it. The take fails for it.", "hand_taken_for_idle", .22, "m", part="left-hand"),
     S('The left elbow stands above the shoulder at frame 30. If the placement is optional, use "leftHand":{"relax":true} to let the arm hang.', "elbow_above_shoulder", part="left-elbow"),

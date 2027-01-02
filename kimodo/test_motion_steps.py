@@ -50,11 +50,9 @@ class StepTests(unittest.TestCase):
                     continue
                 args, notes = go(pose(0, move="walk", steps=wanted), pose(100, z=2., support=end))
                 self.assertEqual(len(args["gait"][0]["falls"]), wanted)
-                if end == BOTH and wanted >= 6:
-                    self.assertEqual(len(notes), 1)
-                    self.assertIn("3.6 seconds", notes[0])
-                else:
-                    self.assertEqual(notes, [])
+                # 100 frames over 2 m is 91% of the usual time. More short steps
+                # do not put it below the recorded fifth percentile (75.955%).
+                self.assertEqual(notes, [])
                 self.assertTrue(all("steps" not in p for p in args["poses"]))
         turned = go(pose(0, move="turn", steps=4), pose(60, yaw=90))[0]
         self.assertEqual(len(turned["gait"][0]["falls"]), 4)
@@ -220,6 +218,12 @@ class ForwardWalkTests(unittest.TestCase):
             args = dict(poses=rows, _writtenTwists=written)
             poses = motion_keys.walked(args, None, 156)[0]["poses"]
             self.assertEqual(any(p.get("spine", {}).get("twistDegrees") for p in poses), not written)
+
+    def test_time_note_below_the_recorded_fifth_percentile(self):
+        # 75.955% of the usual 4.4 s over 2.6 m falls between frames 100 and 101.
+        for frames, expected in ((100, True), (101, False)):
+            _, notes = go(pose(0, move="walk"), pose(frames, z=2.6))
+            self.assertEqual(notes, [f"People usually take 4.4 seconds to walk from rest to rest between frames 0 and {frames}."] if expected else [])
 
     def test_cruise_and_ramps_share_the_written_time(self):
         gait = go(pose(0, move="walk"), pose(210, z=5.))[0]["gait"][0]
@@ -439,6 +443,25 @@ class ForwardWalkTests(unittest.TestCase):
         self.assertEqual([s for s, _ in old["falls"]], [s for s, _ in asked["falls"]])
         for (side, f), (_, g) in zip(old["falls"], asked["falls"]):
             np.testing.assert_allclose(old["feet"][side][min(155, f+3)][:3], asked["feet"][side][min(155, g+3)][:3], atol=1e-6)
+
+
+class Forgotten(KeyTests):
+    def test_who_writes_a_way_without_steps_hears_of_move(self):
+        """Both feet stayed 2 m behind, and the answer said only to move the pelvis or the target."""
+        way = lambda *rows, **first: [dict(frame=f, pelvis=dict(position=[0, 1.008, z]), **(first if not f else {})) for f, z in rows]      # noqa: E731
+        keys = self.author(poses=way((0, 0), (90, 2.)))[0]["keys"]
+        self.assertFalse(keys["passed"])
+        self.assertIn("No steps from frame 0 to 90, although the body travels 2.0 m", keys["warnings"][0])
+        self.assertIn('"move":"walk" in the pose at frame 0', keys["warnings"][0])
+        self.assertNotIn("out of reach", str(keys["warnings"]))
+        keys = self.author(poses=way((0, 0), (40, 2.), (90, 4.)))[0]["keys"]
+        self.assertIn('although the body travels 4.0 m: the feet stay where they stand. Write "move":"walk" in the poses at frame 0 and 40', keys["warnings"][0])
+        # What it says helps.
+        self.assertTrue(self.author(poses=way((0, 0), (90, 2.), move="walk"))[0]["keys"]["passed"])
+        # Who leans out over feet that are written hears of the reach as before.
+        poses = way((0, 0), (90, .6))
+        poses[1]["leftFoot"] = dict(position=[.1, 0, 0])
+        self.assertIn("out of reach", str(self.author(poses=poses)[0]["keys"]["warnings"]))
 
 
 class Arrivals(KeyTests):

@@ -33,7 +33,7 @@ LISTS = {"join": (3, 0, []), "join and repair": (1, 0, []), "judge an edit": (17
 INNER = set("""actions args authored candidate clearance contacts edits eventFrames expectedSources failedContacts failedTargets feet findings foot foot_contacts generatedFrames generationConfig generationFingerprint heldTilt
     instead kind local_rot_mats localPeaks marker maxContactDriftMetres maxTargetErrorMetres missedTargets more moreWarnings newFrames num_samples origin outOfReach outputSha256 overlaps part partners people performer positions
     pelvis preservedFrames propSupport quaternionOrder quaternions reach reason root_positions sample severity share sourceJob standardTPose surfaceChecks surfaceFit handPath loadClearance task text to tried unit up verificationJobs wayRequests withPartners worst
-    grasp graspFit gripOffsets soleMotion phrasing repairTrials""".split())
+    grasp graspFit gripOffsets soleMotion phrasing repairTrials _writtenTwists""".split())
 
 
 def status(operation="motion_keyframe", *, checks=(), artifacts=(CLIP,), seams=(), link=None, **result):

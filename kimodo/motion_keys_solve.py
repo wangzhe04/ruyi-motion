@@ -4705,6 +4705,26 @@ def under_way(args, contacts, joint, a, b):
     return bool(before or after)
 
 
+def left_standing(args, first, end):
+    """What to write where the hips travel away from feet that nobody moves in the frames [first, end). "Move the pelvis or the target" sends the author the wrong way, when a walk was meant."""
+    if motion_rules.rule() < 64 or args.get("base") or args.get("partners"):
+        return ""
+    rows, found = [row for row in args["poses"] if "position" in row.get("pelvis", {}) and "auto" not in row], []
+    for one, two in zip(rows, rows[1:]):
+        a, b = one["frame"], two["frame"]
+        between = [row for row in args["poses"] if a <= row["frame"] <= b]
+        far = math.dist(*(np.array(row["pelvis"]["position"])[[0, 2]] for row in (one, two)))*args.get("characterScale", 1.)
+        if (a < end and first <= b and far > .35 and not any(row.get("move") for row in between[:-1]) and not any("leftFoot" in row or "rightFoot" in row for row in between)
+                and not any(gait["startFrame"] < b and a < gait["endFrame"] for gait in args.get("gait", ()))
+                and not any(row["joint"].endswith("-foot") and row["startFrame"] < b and a < row["endFrame"] for row in args.get("contacts", ()))):
+            found.append((a, b, far))
+    if not found:
+        return ""
+    starts = [str(a) for a, _, _ in found]
+    return (f"No steps from frame {found[0][0]} to {found[-1][1]}, although the body travels {sum(far for *_, far in found):.1f} m: the feet stay where they stand. "
+            f'Write "move":"walk" in the pose{"s" if len(starts) > 1 else ""} at frame {" and ".join(starts)}, and the steps are made for it.')
+
+
 def report(args, values, sk, trace):
     """Compact numbers, one-line warnings and the frames worth looking at."""
     tracks, size = replay(values, sk), args.get("characterScale", 1.)
@@ -4713,11 +4733,13 @@ def report(args, values, sk, trace):
     n = len(tracks["root_positions"])
     placed = {row["frame"] for row in args["poses"] if "auto" in row}
     written = [row.get("gesture", row) for row in args["poses"] if "auto" not in row or "gesture" in row]
-    warnings, look, clamped, vital, lean = [], [row["frame"] for row in written], [], [], None
+    warnings, look, clamped, vital, lean, spared = [], [row["frame"] for row in written], [], [], None, []
     for joint, short in trace["clamps"].items():
         short = short*size
         for a, b, peak in ranges(short, .005):
             if motion_rules.rule() >= 64 and short[peak] <= motion_rules.at("reach.underWay")*size and under_way(args, contacts, joint, a, b):
+                # No fault, but the receipt has it: a take that somebody passes off as that of another request differs here.
+                spared.append(dict(joint=joint, startFrame=a, endFrame=b, shortMetres=round(float(short[peak]), 4)))
                 continue
             clamped.append(dict(joint=joint, startFrame=a, endFrame=b, maxShortfallMetres=round(float(short[peak]), 4),
                                 peakFrame=peak))
@@ -4726,6 +4748,10 @@ def report(args, values, sk, trace):
                 vital.append(peak)
                 held = holder(args, contacts, joint, peak)
                 side, limb = joint.split("-")
+                if limb == "foot" and not held and (still := left_standing(args, a, b)):
+                    if not any(text == still for _, text in warnings):
+                        warnings.append((-9., still))
+                    continue
                 top, mid, end = tracks["posed_joints"][peak, list(SIDES[side]["arm" if limb == "hand" else "leg"])[-3:]]
                 folded = (top-mid) @ (end-mid)/(np.linalg.norm(top-mid)*np.linalg.norm(end-mid)) > .34
                 held_at = tracks["posed_joints"][peak, SIDES[side]["arm"][1]]-points(tracks, sk, joint)[peak] if limb == "hand" else end-top
@@ -4998,5 +5024,5 @@ def report(args, values, sk, trace):
     named = [{k: row[k] for k in ("frame", "name", "support") if k in row} for row in written]
     return dict(schema=SCHEMA_ID, poses=named, passed=sound(targets, contacts, clamped) and not any("floatsMetres" in row for row in held), **(dict(held=held) if held else {}),
                 warnings=[text for _, text in warnings[:10]], targets=targets, contacts=contacts, reach=clamped,
-                **(dict(surface=surfaced) if surfaced else {}), ballistic=flights, pelvisLoweredMetres=round(float((lowered+stepped).max(initial=0.)), 4),
+                **(dict(onTheWay=spared[:24]) if spared else {}), **(dict(surface=surfaced) if surfaced else {}), ballistic=flights, pelvisLoweredMetres=round(float((lowered+stepped).max(initial=0.)), 4),
                 minFootHeightMetres=round(float(low.min()), 4), reviewFrames=frames)

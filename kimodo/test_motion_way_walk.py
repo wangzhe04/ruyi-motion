@@ -127,6 +127,28 @@ def drawer(first=15):
                 contacts=[dict(object="drawer", joint="right-hand", startFrame=first, endFrame=41)])
 
 
+class TakenBehindSomething(KeyTests):
+    def test_who_walks_round_a_crate_can_lift_what_he_takes(self):
+        """The walk was planned for a hand that stays where it arrives. With a lift after it the answer was that no way brings the hand there, 1.27 m short."""
+        at, up = [-.15, .82, 2.42], [-.15, 1.05, 2.35]
+        table, crate = dict(name="table", boxMin=[-.6, 0, 2.3], boxMax=[.6, .75, 2.9]), dict(name="crate", boxMin=[-.3, 0, .9], boxMax=[.3, .5, 1.4])
+        grip = lambda place: dict(rightHand=dict(position=place, fingers="grip"))      # noqa: E731
+        for held in (True, False):
+            args = dict(obstacles=[table, crate], poses=[dict(frame=0, way="auto"), dict(frame=170, **grip(at)), dict(frame=180, **grip(at)), dict(frame=210, **grip(up)), dict(frame=240, **grip(up))],
+                        **(dict(objects=[dict(name="cup", origin=at, points=[0, .05, 0], held=[dict(joint="right-hand", startFrame=175, endFrame=241)])]) if held else {}))
+            with self.subTest(held=held):
+                result, _, tracks = self.author(**motion_keys.prepared(args))
+                keys = result["keys"]
+                self.assertTrue(keys["ways"][0]["done"], keys["ways"][0])
+                self.assertTrue(keys["passed"], keys["warnings"])
+                self.assertNotIn("Put it down first", keys["ways"][0]["why"], "He lifts what he holds")
+                self.assertNotIn("Both arms hang still", str(keys["warnings"]), "The engine drew them in itself")
+                self.assertLess(max(row["errorMetres"] for row in keys["targets"] if row["joint"] == "right-hand"), .02)
+                hips = tracks["root_positions"]
+                beside = np.abs(hips[:, 0])[(hips[:, 2] > .9) & (hips[:, 2] < 1.4)]
+                self.assertGreater(beside.min(), .4, "He goes round the crate and not through it")
+
+
 class Arrival(KeyTests):
     def test_threshold_and_stationary_gaps(self):
         from motion_hand_arrival import missing
