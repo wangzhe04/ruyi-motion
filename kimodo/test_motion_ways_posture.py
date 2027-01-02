@@ -146,6 +146,29 @@ class Squat(KeyTests):
         np.testing.assert_array_equal(ways.leans_as_written(poses, [1, 2]), [[np.nan, 10], [25, 10]])
         self.assertIsNone(ways.leans_as_written(lifting()["poses"], [1, 2]))
 
+    def test_hips_that_a_later_pose_writes_do_not_call_the_squat_off(self):
+        """Somebody squats for a box, holds on for a moment and writes the hips of the lift. The body used to stay up, and the hands missed by half a metre."""
+        args = lifting()
+        poses = args["poses"]
+        poses[0]["way"] = "auto"
+        hands = {key: poses[1][key] for key in ("leftHand", "rightHand")}
+        poses[2] = dict(frame=60, **hands)
+        poses[3] = dict(frame=85, way="stand", pelvis=dict(position=[0, .7, -.12], pitchDegrees=18), **{key: dict(position=[x, .5, .4]) for key, x in (("leftHand", .18), ("rightHand", -.18))})
+        poses.append(dict(frame=105, pelvis=dict(position=[0, 1., 0], pitchDegrees=0), leftHand=dict(relax=True), rightHand=dict(relax=True)))
+        result, _, tracks = self.author(**args)
+        self.assertEqual([(row["way"], row["done"]) for row in result["keys"]["ways"] if row["startFrame"] == 40], [("squat", True)])
+        self.assertTrue(result["keys"]["passed"], result["keys"]["warnings"][:3])
+        for frame in (40, 60):
+            self.assertGreater(self.trunk(tracks, frame)[1], 125)
+        # A lean in the pose that only holds on is a wish like the one where the squat begins.
+        poses[1]["spine"] = poses[2]["spine"] = dict(leanDegrees=15)
+        result, _, _ = self.author(**args)
+        self.assertEqual([(row["way"], row["done"]) for row in result["keys"]["ways"] if row["startFrame"] == 40], [("squat", True)])
+        self.assertTrue(result["keys"]["passed"], result["keys"]["warnings"][:3])
+        with rules.by(63):
+            _, rows = motion_keys.chosen(motion_keys.prepared(args))
+        self.assertFalse(any(row["done"] for row in rows if row["way"] == "squat"))
+
     def test_a_trunk_that_keeps_the_hands_away_is_named(self):
         """It used to stop looking for the body without a word, and the hands missed by more than half a metre."""
         args = lifting(pelvis=dict(pitchDegrees=0), spine=dict(leanDegrees=0))

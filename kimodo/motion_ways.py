@@ -351,6 +351,7 @@ EASY = .3                                      # steps: nobody needs to hear how
 HINGE = 20                                     # degrees of a lean from which on the hips take a share when both hands reach
 UNEVEN = .25                                   # metres of height between two hands from which on one of them leads
 SPAN = .9                                      # metres between two hands that one body serves at once
+DEEP = "bend", "squat", "kneel"
 WISHED = "pitchDegrees", "leanDegrees"         # what a squat takes from its pose, if it is written there
 STOOPS = 45                                    # degrees: for a back that the engine bends farther than this it says what to write instead
 SHIFTS = .35                                   # metres: hips written this much further out before a reach, and back after it, are no walk
@@ -369,7 +370,7 @@ def stances(args, *, closed=None, stations=None):
     said = [i for i, p in enumerate(poses) if "position" in p.get("pelvis", {}) or "pose" in p]
     stand, tilt, soles, found = dict(at=np.zeros(2), yaw=0., high=STANDS), {}, {}, []
     flights = [(row["startFrame"], row["endFrame"]) for row in args.get("ballistic", ())]
-    tilted, at, height, was = {}, [], [], None
+    tilted, at, height, was, down = {}, [], [], None, None
 
     def placed_by(pose):
         for key in ("anchor", "position"):
@@ -390,8 +391,11 @@ def stances(args, *, closed=None, stations=None):
             stand = None if spot is None else dict(at=np.array(spot[:2]), yaw=(stand or dict(yaw=0.))["yaw"], high=spot[2])
         if "pose" in p:
             tilt = {}
+        # Who names a way down is down from here on for as long as the hands stay.
+        if i in said or "way" in p or down and any(key in p and any(p[key].get(k) != down.get(key, {}).get(k) for k in ("space", "position")) for key in ("leftHand", "rightHand")):
+            down = p if motion_rules.rule() >= 64 and i not in said and p.get("way") in DEEP else None
         # Who asks for a squat and writes how far the trunk leans wants a squat that leans so far. Nothing of it lasts: the engine brings the body up again.
-        wished = WISHED if motion_rules.rule() >= 64 and p.get("way") == "squat" else ()
+        wished = WISHED if down and down["way"] == "squat" else ()
         tilt = {**tilt, **{key: abs(row[key]) > 5 and key not in wished for row in (pelvis, p.get("spine", {})) for key in ("pitchDegrees", "rollDegrees", "leanDegrees", "sideDegrees") if key in row}}
         if stand and "yawDegrees" in pelvis:
             stand = dict(stand, yaw=pelvis["yawDegrees"])
@@ -410,6 +414,9 @@ def stances(args, *, closed=None, stations=None):
         if stations is not None and moves and i not in said and gap <= SHIFTS and min(later[2], stand["high"]) >= UPRIGHT and was and np.abs(np.array(later)-(*was["at"], was["high"])).max() <= sways:
             # Somebody wrote the hips a little further out before the reach, and back after it. That is no walk. The feet are where the body stands next.
             stand, moves = dict(stand, at=np.array(later[:2]), high=later[2]), False
+        # A later pose that writes where the hips are then does not keep them from going down here.
+        if down and moves and stations is not None and later and np.hypot(*(np.array(later[:2])-stand["at"])) <= SHIFTS and stand["high"] >= UPRIGHT:
+            moves = False
         mine = {"position", "pitchDegrees", "rollDegrees", "anchor"} & pelvis.keys()-set(wished) or {"leanDegrees", "sideDegrees"} & p.get("spine", {}).keys()-set(wished)
         rests = any(part.startswith("pelvis") for part in p.get("support", ()))
         open_ = stand and not (mine or any(tilt.values()) or "pose" in p and p["pose"].get("preset") not in ("stand", "relaxed") or moves or rests or stand["high"] < UPRIGHT
@@ -577,9 +584,9 @@ def together(args, stands, stations, told, of, spot, asked, n, fixed_until):
     Where a pose writes the place of the body and nothing else about it, as before and after a walk, the feet stay there and only the trunk helps."""
     poses = args["poses"]
 
-    def at(i):
+    def at(i, kept=False):
         """Where both hands are at this pose, or None."""
-        if not asked[i] or not stands[i] and not (asked[i] == "auto" and i in stations):
+        if not asked[i] and not kept or not stands[i] and not (asked[i] == "auto" and i in stations):
             return None
         rows = {side: of(side, i) for side in SIDES}
         spots = {side: spot(row, i) for side, row in rows.items()}
@@ -594,6 +601,13 @@ def together(args, stands, stations, told, of, spot, asked, n, fixed_until):
                                np.linalg.norm(prev-spots[side]) < .02 for side in SIDES)):
                 return None
         return spots
+
+    def goes_on(stop, i, before):
+        """Where both hands are if the stretch goes on with this pose. A named way is for its pose, and since rules 64 for as long as both hands stay there, as with one hand."""
+        if asked[stop] == asked[i]:
+            return at(stop)
+        now = at(stop, True) if motion_rules.rule() >= 64 and asked[i] in DEEP and "way" not in poses[stop] else None
+        return now if now and max(np.linalg.norm(now[side]-before[side]) for side in SIDES) < .02 else None
     i, news = 0, {j for side in SIDES for j, _ in told[side]}
     while i < len(poses):
         first = at(i)
@@ -601,7 +615,7 @@ def together(args, stands, stations, told, of, spot, asked, n, fixed_until):
             i += 1
             continue
         keys, spots, stop, before = [i], [first], i+1, first
-        while stands[i] and stop < len(poses) and stands[stop] and asked[stop] == asked[i] and (now := at(stop)) is not None:
+        while stands[i] and stop < len(poses) and stands[stop] and (now := goes_on(stop, i, before)) is not None:
             if stop in news or max(np.linalg.norm(now[side]-before[side]) for side in SIDES) > .02:
                 keys.append(stop)
                 spots.append(now)
@@ -962,8 +976,8 @@ def return_walk(args, run, after, low, write, row, size):
         return True
     home = np.array(poses[j]["pelvis"]["position"][::2])
     far = np.linalg.norm(after["at"]-home)
-    if far <= .1:
-        return True
+    if far <= .1 or motion_rules.rule() >= 64 and run["wish"] in DEEP and "steps" not in row and far <= SHIFTS:
+        return True                                            # Hips behind the feet of somebody who went down on the spot are no walk.
     early = run["next"] < j
     if early:
         if not run["retry"]:
@@ -1008,8 +1022,7 @@ def leans_as_written(poses, keys):
     """Degrees of pelvis and back that the poses of a squat write themselves, nan where they leave them open, or None. What one says holds until another says something else."""
     found, now = [], [np.nan, np.nan]
     for i in keys:
-        if poses[i].get("way") == "squat":
-            now = [poses[i].get(part, {}).get(name, old) for (part, name), old in zip((("pelvis", "pitchDegrees"), ("spine", "leanDegrees")), now)]
+        now = [poses[i].get(part, {}).get(name, old) for (part, name), old in zip((("pelvis", "pitchDegrees"), ("spine", "leanDegrees")), now)]
         found.append(now)
     found = np.array(found, float)
     return found if np.isfinite(found).any() else None
@@ -1017,7 +1030,7 @@ def leans_as_written(poses, keys):
 
 def straighter(found, wish, frames, plan, places):
     """What to write for a straighter back where the engine chose to bend it far down. None if it did not, or if a squat is no better."""
-    low = [found["found"][w]["posture"][m, i, 2:4].sum() if w in ("bend", "kneel") and w != wish else 0. for m, (w, i) in enumerate(found["path"])]
+    low = [found["found"][w]["posture"][m, i, 2:4].sum() if w in DEEP and w not in ("squat", wish) else 0. for m, (w, i) in enumerate(found["path"])]
     m = int(np.argmax(low))
     if low[m] <= STOOPS:
         return None
