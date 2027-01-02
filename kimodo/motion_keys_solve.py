@@ -2397,11 +2397,11 @@ class Solver:
         # Whether a foot stands is seen before its heel comes up, for that moves the place under the ankle.
         room = {side: (self.own_choice(side), self.own_choice(side, self.flat[side][0])) for side in plans}
         # The report asks for the same legs again. The answer depends on nothing but this, so it is looked up.
-        known = hashlib.sha256(json.dumps([self.args.get("obstacles"), list(self.objects), self.size, self.ground,
+        known = hashlib.sha256(json.dumps([motion_rules.rule(), self.args.get("obstacles"), list(self.objects), self.size, self.ground,
                                            [(g["startFrame"], g["endFrame"]) for g in self.gaits],
                                            [[a, b] for side in SIDES for a, b, _ in self.rolls.get(side+"-foot", ())]]).encode())
         for track in (self.p, self.r, self.base_r, *(part for pair in self.objects.values() for part in pair),
-                      *(part for side in SIDES for part in (*self.wished[side], *plans[side], *room[side]))):
+                      *(part for side in SIDES for part in (*self.wished[side], *plans[side], *room[side])), *(self.soft[side] for side in SIDES if side in self.soft)):
             known.update(np.ascontiguousarray(track).tobytes())
         found = PARTED.get(known.digest())
         if found is None:
@@ -2901,8 +2901,9 @@ class Solver:
         # The steps have already taken their part of what a body may give up.
         needed, room = np.zeros(self.n), MAX_DROP-self.stepped
         if any("lifted" in row for row in self.args["poses"]):
-            # What the height of who stands upright has added goes first.
-            room = room+np.interp(np.arange(self.n), [row["frame"] for row in self.args["poses"]], [row.get("lifted", 0.) for row in self.args["poses"]])
+            # What the height of who stands upright has added goes first. Only poses that say how high the pelvis is count: a step between two of them says nothing of it.
+            high = [row for row in self.args["poses"] if "lifted" in row or "position" in row.get("pelvis", {})]
+            room = np.maximum(0., room+np.interp(np.arange(self.n), [row["frame"] for row in high], [row.get("lifted", 0.) for row in high]))
         for side, (point, turned, _, _, pitch) in plans.items():
             hip, knee, ankle = SIDES[side]["leg"]
             target = point.copy()

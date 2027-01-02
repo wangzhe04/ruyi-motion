@@ -668,7 +668,7 @@ def validate(args, frames=None):
         _require(not isinstance(head.get("lookAt"), str) or head["lookAt"] in names, f"{where}.head.lookAt is {head.get('lookAt')!r}. Write [x,y,z] or an object name ({', '.join(names) or 'none'}).")
         _require("position" not in pelvis or pelvis["position"][1] > ground,
                  f"{where}.pelvis.position y is {pelvis.get('position', [0, 0])[1]}, at or below the floor. "
-                 "Y is up, standing height is about 1.0.")
+                 "Y is up, standing height is about 1.008.")
         for key in LIMBS:
             limb = row.get(key)
             if limb is None:
@@ -788,7 +788,7 @@ def upright(args):
     if motion_rules.rule() < 64 or "base" in args or args.get("layers", {}).get("upright") is False:
         return args
     import motion_keys_solve as solver
-    rows, ground, tilt, feet, parts, yaw, more, ups = args["poses"], args.get("groundMetres", 0.), {}, {}, None, 0., {}, []
+    rows, ground, tilt, feet, parts, yaw, more, known = args["poses"], args.get("groundMetres", 0.), {}, {}, None, 0., {}, []
     flights = [(row["startFrame"], row["endFrame"]) for row in args.get("ballistic", ())]
     turns = [i for i, pose in enumerate(rows) if "turn" in (pose.get("move"), i and rows[i-1].get("move"))]
     for i, pose in enumerate(rows):
@@ -799,10 +799,21 @@ def upright(args):
             feet = {}
         tilt = {**tilt, **{key: abs(row[key]) for row in (pelvis, pose.get("spine", {})) for key in ("pitchDegrees", "rollDegrees", "leanDegrees", "sideDegrees") if key in row}}
         yaw = pelvis.get("yawDegrees", yaw)
-        feet = {**feet, **{side: foot["position"] for side in ("left", "right") if "position" in (foot := pose.get(side+"Foot", {})) and foot.get("space", "world") == "world"}}
         parts = [part.split("@")[0] for part in pose["support"]] if "support" in pose else parts
+        for side in ("left", "right"):
+            if "position" in (foot := pose.get(side+"Foot", {})):
+                feet = {s: place for s, place in feet.items() if s != side}
+                if foot.get("space", "world") == "world":
+                    feet[side] = foot["position"]
+                elif side+"-foot@ground" not in pose.get("support", ()):
+                    feet[side] = 0., math.inf, 0.               # Written from the body or on a thing. Nobody knows that it stands on the ground.
         high = (pelvis["position"][1]-ground if "position" in pelvis else solver.preset(lent["preset"])["height"] if "preset" in lent and "anchor" not in pelvis else 0.)
-        if "auto" in pose or not ABOUT[0]-1e-6 <= high <= ABOUT[1]+1e-6:
+        if "auto" in pose or not ("position" in pelvis or "anchor" in pelvis or lent):
+            continue
+        known.append(i)
+        if not ABOUT[0]-1e-6 <= high <= ABOUT[1]+1e-6:
+            if not high or ABOUT[0]-.05 < high < ABOUT[0]:
+                more[i] = 0.                                    # Nearly upright, or wherever a seat or a clip has it. Who crouches is on the way there anyhow.
             continue
         more[i] = 0.
         if (i not in turns and max(tilt.values(), default=0.) <= 20 and all(place[1]-ground < .03 for place in feet.values())
@@ -814,15 +825,13 @@ def upright(args):
             more[i] = max(0., STANDING-leg+math.sqrt(max(0., leg**2-max(0., wide-.03)**2))-high)
     # Next to a pose that keeps its height the body does not hop up. 5 cm a second is slower than breathing in.
     for order in (1, -1):
-        for i in sorted(more, key=lambda i: order*i):
-            if i-order in more:
-                more[i] = min(more[i], more[i-order]+.05/30*abs(rows[i]["frame"]-rows[i-order]["frame"]))
+        for i, last in zip(known[::order][1:], known[::order]):
+            if i in more and last in more:
+                more[i] = min(more[i], more[last]+.05/30*abs(rows[i]["frame"]-rows[last]["frame"]))
     more = {i: up for i, up in more.items() if up > 1e-4}
     if not more:
         return args
-    for i, pose in enumerate(rows):
-        if "auto" not in pose:
-            ups.append((pose["frame"], more.get(i, 0. if "position" in pose.get("pelvis", {}) or "pose" in pose or not ups else ups[-1][1])))
+    ups = [(rows[i]["frame"], more.get(i, 0.)) for i in known]
 
     def up_at(i):
         """By how much this pose goes up."""

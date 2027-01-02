@@ -97,6 +97,52 @@ class UprightTests(KeyTests):
         """Only a leg that stands does. The one in the air would flick."""
         self.assertEqual([round(float(v), 4) for v in (*solver.straight(0., 0.), *solver.straight(0., 1.))], [.99, .985, .998, .995])
 
+    def test_the_raise_stays_slow_beside_a_height_that_is_kept(self):
+        low = stand(.985, frames=(0, 1))
+        low["poses"][1]["pelvis"]["position"][1] = .984
+        self.assertEqual(high(low), [.9867, .984])
+        between = stand(.985, frames=(0, 1, 2))
+        between["poses"][1].pop("pelvis")                       # It says nothing of the height, so it is no neighbour.
+        between["poses"][2]["spine"] = dict(leanDegrees=45)
+        rows = motion_keys.upright(between)["poses"]
+        self.assertAlmostEqual(rows[0]["pelvis"]["position"][1], .9883, places=4)
+        down = stand(.99, frames=(0, 10))
+        down["poses"][1]["pelvis"]["position"][1] = .6
+        self.assertEqual(high(down), [1.008, .6])
+
+    def test_a_foot_that_is_placed_from_the_body_does_not_stand(self):
+        args = stand(1.)
+        for pose in args["poses"]:
+            pose.update(leftFoot=dict(space="pelvis", position=[.1, -.6, 0]))
+        self.assertEqual(high(args)[0], 1.008)                  # support says that it does
+        for pose in args["poses"]:
+            pose.pop("support")
+        self.assertEqual(high(args)[0], 1.)
+
+    def test_a_planned_step_may_lower_the_hips_by_what_was_added(self):
+        args = dict(frames=63, layers=dict(alive=0), poses=[dict(frame=0, support=BOTH, move="walk", steps=2, pelvis=dict(position=[0, .985, 0])),
+                                                            dict(frame=60, support=BOTH, pelvis=dict(position=[0, .985, 2]))])
+        stepped, _, sourced = motion_keys.walked(args, None, 63)
+        found = solver.Solver(stepped, None, 63, sourced)
+        found.run()
+        self.assertGreater(found.stepped.max(), solver.MAX_DROP+.01)
+        self.assertGreaterEqual(found.lowered.min(), 0.)        # It raised them again, because the steps in between do not say how high the pelvis is.
+
+    def test_legs_kept_apart_are_not_lent_to_other_rules(self):
+        """The looked-up legs of a take under rules 64 went into the next one under rules 63."""
+        args = dict(frames=8, layers=dict(alive=0), poses=[dict(frame=f, support=BOTH, pelvis=dict(position=[0, .956628, 0]), leftFoot=dict(position=[-.154, 0, .122]),
+                                                                rightFoot=dict(position=[.154, 0, -.070])) for f in (0, 5)])
+
+        def take(rule):
+            with rules.by(rule):
+                stepped, _, sourced = motion_keys.walked(args, None, 8)
+                return solver.Solver(stepped, None, 8, sourced).run()[0].copy()
+        solver.PARTED.clear()
+        alone = take(63)
+        solver.PARTED.clear()
+        take(64)
+        np.testing.assert_array_equal(take(63), alone)
+
     def test_ground_and_size(self):
         small = dict(stand(.3+.7), groundMetres=.3, characterScale=.7)
         low = motion_keys.upright(motion_keys.fit(small))
