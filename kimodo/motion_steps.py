@@ -659,7 +659,7 @@ def _tracks(scene, path, where, stances, swings, closing):
     drop = _bob(asked, low, high, end)
     lowered = np.minimum(drop, MAX_DROP+spare)
     p[:, 1] -= lowered
-    return dict(pelvis=p, heading=yaw+sweep, feet=feet, twist=-1.7*sweep, lowered=lowered+gone, deepest=float((drop-spare).max()))
+    return dict(pelvis=p, heading=yaw+sweep, feet=feet, twist=-1.7*sweep, lowered=lowered+np.maximum(gone, 0.), deepest=float((drop-spare).max()))
 
 
 def _rhythm(path, swings, end, closing):
