@@ -2,8 +2,10 @@ import unittest
 
 import numpy as np
 
+import motion_keys_solve as solver
 import motion_steps as steps
 import motion_rules as rules
+from test_motion_keys import KeyTests
 
 BOTH = ["left-foot@ground", "right-foot@ground"]
 
@@ -437,6 +439,25 @@ class ForwardWalkTests(unittest.TestCase):
         self.assertEqual([s for s, _ in old["falls"]], [s for s, _ in asked["falls"]])
         for (side, f), (_, g) in zip(old["falls"], asked["falls"]):
             np.testing.assert_allclose(old["feet"][side][min(155, f+3)][:3], asked["feet"][side][min(155, g+3)][:3], atol=1e-6)
+
+
+class Arrivals(KeyTests):
+    def test_a_hand_that_sets_out_before_the_walk_ends_only_has_to_reach_its_place(self):
+        """The body brakes longer than it used to. Nine frames before the end the hand was 2.6 cm short of a point on its way that nobody wrote, and the take failed."""
+        at = dict(rightHand=dict(position=[-.2, 1.3, 2.75]))
+        poses = [dict(frame=0, move="walk", pelvis=dict(position=[0, 1.008, 0])), dict(frame=80, pelvis=dict(position=[0, 1.008, 2.3]), **at), dict(frame=150, **at)]
+        keys = self.author(poses=poses)[0]["keys"]
+        self.assertTrue(keys["passed"], keys["warnings"])
+        self.assertEqual([row for row in keys["reach"] if row["maxShortfallMetres"] > .02], [])
+        # The place itself is measured as strictly as ever, and so is a hand that holds something on the way.
+        far = dict(rightHand=dict(position=[-.2, 1.3, 3.05]))
+        self.assertFalse(self.author(poses=[poses[0], dict(poses[1], **far), dict(poses[2], **far)])[0]["keys"]["passed"])
+        hold = [dict(joint="right-hand", startFrame=60, endFrame=70)]
+        self.assertFalse(solver.under_way(dict(poses=poses), hold, "right-hand", 66, 78))
+        self.assertTrue(solver.under_way(dict(poses=poses), [], "right-hand", 66, 78))
+        self.assertFalse(solver.under_way(dict(poses=poses), [], "right-hand", 66, 81))
+        with rules.by(63):
+            self.assertFalse(solver.under_way(dict(poses=poses), [], "right-hand", 66, 78))
 
 
 if __name__ == "__main__":

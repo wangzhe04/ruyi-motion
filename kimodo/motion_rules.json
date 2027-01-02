@@ -81,6 +81,7 @@
  "reach.target": {"value": 0.02, "unit": "m", "for": ["passed", "solver"], "means": "How far a hand or foot may be from the place that a pose or a contact gives it, if the request names no tolerance."},
  "reach.contact": {"value": 0.01, "unit": "m", "for": ["passed", "solver"], "means": "How far a hand or foot may drift during a contact or a support that names no tolerance, and how near a pose has to come to its places to be offered as a pin."},
  "reach.scene": {"value": 0.005, "unit": "m", "for": ["passed"], "means": "Tolerance of a scene constraint that names none."},
+ "reach.underWay": {"value": 0.06, "before": {"63": null}, "unit": "m", "for": ["passed"], "means": "How far a free hand may fall short between hanging and its first or last place, where nobody asked for a point. The place itself counts as ever. A character of another size has as much more."},
  "reach.touch": {"value": 0.01, "unit": "m", "for": ["passed", "solver"], "means": "Tolerance of a touch between performers that names none."},
 
  "clearance.skin": {"value": 0.02, "unit": "m", "for": ["solver", "passed", "repair", "scores"], "means": "How deep skin and clothes may be in a solid. A solid that is written as soft gives way by its own softness instead, if that is more."},
