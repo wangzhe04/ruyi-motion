@@ -6,9 +6,8 @@ import numpy as np
 
 from motion_hand_path import diagnose
 import motion_keys
-import motion_keys_solve as solver
 import motion_rules
-from test_motion_keys import KeyTests
+from test_motion_keys import KeyTests, older_legs
 
 
 def hit(**changes):
@@ -104,19 +103,17 @@ def transfer(axis=None, aperture=False):
 
 
 class Panels(KeyTests):
+    @older_legs()
     def test_a_turning_panel_has_two_distinct_hits_and_replayable_advice(self):
         args = transfer([1., 2., 3.])
         with motion_rules.by(12):
             prior, first, _ = self.author(**args)
         self.assertNotIn("handPath", prior["keys"])
         motion_keys.verify(first, args, prior)
-        args["layers"] = dict(alive=0, upright=False)                  # The body of those rules, which stood a little lower.
         result, data, _ = self.author(**args)
         keys = result["keys"]
-        legs = [j for side in solver.SIDES.values() for j in side["leg"]]                      # People stand straighter since rules 64.
         for name in ("root_positions", "local_rot_mats"):
-            one, other = (np.delete(row[name], legs, axis=1) if name == "local_rot_mats" else row[name] for row in (first, data))
-            np.testing.assert_array_equal(one, other)
+            np.testing.assert_array_equal(first[name], data[name])
         self.assertEqual(keys["clearance"], prior["keys"]["clearance"])
         self.assertEqual(keys["passed"], prior["keys"]["passed"])
         hand, arm = keys["handPath"]

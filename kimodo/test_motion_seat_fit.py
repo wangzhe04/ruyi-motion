@@ -12,7 +12,7 @@ import motion_keys as keys
 import motion_rules as rules
 import motion_seat_fit as fit
 import plugin
-from test_motion_keys import KeyTests
+from test_motion_keys import KeyTests, older_legs
 
 
 def sit():
@@ -132,9 +132,9 @@ class Publication(KeyTests):
                     keys.verify(bad, q, report, new=True)
         self.assertEqual(checked, keys.verify(data, q, report, new=True))
 
+    @older_legs()
     def test_relative_conflict_and_disabled_switch_retain_original(self):
         q = keys.prepared(sit())
-        q["layers"]["upright"] = False
         q["taskChecks"]["relative"] = [dict(joint="pelvis", space="start", direction="below",
                                              minMetres=.39, startFrame=50, endFrame=62)]
         with memo.job():
@@ -150,7 +150,7 @@ class Publication(KeyTests):
         for old in (False, True):
             plain = deepcopy(q)
             if old:
-                del plain["layers"]["seatFit"], plain["layers"]["upright"]
+                del plain["layers"]["seatFit"]
             else:
                 plain["layers"]["seatFit"] = False
             with rules.by(45 if old else rules.NOW):

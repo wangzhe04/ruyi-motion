@@ -230,6 +230,7 @@ class Examples(unittest.TestCase):
                     self.assertEqual(motion_plan.guide(dict(actions=[label]))["examples"][name], example)
                 request = example["request"]
                 validate(request, dict(type="object", properties=motion_keys.PROPERTIES, additionalProperties=False))
+                request = motion_keys.prepared(request)                 # As a job gets it, with the breath and the sway.
                 stage, keys = fixtures.Interaction().take(request)
                 result, data = fixtures.Interaction.solved[repr(request)]
                 self.assertTrue(motion_keys.verify(data, request, result, new=True)["passed"])

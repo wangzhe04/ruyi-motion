@@ -1,5 +1,5 @@
 """Key-pose authoring: geometry on the delivered NPZ, admission, receipts and the generate hand-off."""
-from contextlib import redirect_stderr
+from contextlib import contextmanager, redirect_stderr
 import copy
 import io
 import json
@@ -37,6 +37,13 @@ SK = compose.skeleton(77)
 NAMES = SK.bone_order_names
 LEG = dict(left=(67, 68, 69), right=(72, 73, 74))
 ARM = dict(left=(12, 13, 14), right=(40, 41, 42))
+
+
+@contextmanager
+def older_legs():
+    """People stand straighter since rules 64. This gives the rules of today the legs of before, for a test that compares a take with one of older rules to the last bit."""
+    with patch.object(motion_keys, "upright", lambda args: args), patch.object(solver, "straight", lambda pace=0., carries=1.: (.99, .985)):
+        yield
 
 
 def rotation_steps(r):

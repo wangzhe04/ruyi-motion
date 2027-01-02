@@ -7,7 +7,7 @@ import numpy as np
 
 import motion_keys
 import motion_rules
-from test_motion_keys import KeyTests
+from test_motion_keys import KeyTests, older_legs
 
 
 LOW = dict(position=[-.17, .2, .35])
@@ -139,6 +139,7 @@ class Requests(unittest.TestCase):
 
 
 class Replay(KeyTests):
+    @older_legs()
     def test_no_change_to_applied_ways_or_tracks_and_older_receipts_still_verify(self):
         args = dict(poses=[dict(frame=0), dict(frame=45, way="kneel", rightHand=LOW), dict(frame=90, way="stand")])
         result, data, _ = self.author(**args)

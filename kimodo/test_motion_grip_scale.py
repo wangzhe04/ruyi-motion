@@ -10,7 +10,7 @@ import motion_keys_solve as solver
 import motion_mirror
 import motion_rules
 from motion_solids import Solid
-from test_motion_keys import KeyTests, SK
+from test_motion_keys import KeyTests, SK, older_legs
 
 
 def ordinary(s, side="left", far=False, *, keyed=False):
@@ -167,6 +167,7 @@ class RealUnits(KeyTests):
         self.assertEqual(len(told), 1)
         self.assertIn("at frame 0 (and at 8, 16, 24, 32, 40), but", told[0])
 
+    @older_legs()
     def test_legacy_receipt_replays_with_its_own_rule(self):
         args = ordinary(1.25)
         with motion_rules.by(46):

@@ -12,7 +12,7 @@ import motion_keys_solve as solver
 from motion_load_clearance import collisions, grave, said
 import motion_rules
 from motion_solids import turned
-from test_motion_keys import KeyTests
+from test_motion_keys import KeyTests, older_legs
 from test_motion_way_path import pull
 
 
@@ -904,6 +904,7 @@ class Feedback(KeyTests):
         self.assertFalse(np.array_equal(first["local_rot_mats"], data["local_rot_mats"]))
         motion_keys.verify(data, args, result, new=True)
 
+    @older_legs()
     def test_a_named_action_keeps_its_motion_but_the_load_is_still_checked(self):
         args = self.request()
         args["poses"][3]["way"] = "bend"

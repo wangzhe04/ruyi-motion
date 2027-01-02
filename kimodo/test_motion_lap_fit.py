@@ -16,7 +16,7 @@ import motion_lap_pose as pose
 import motion_rules as rules
 import plugin
 from test_motion_seat_fit import sit
-from test_motion_keys import KeyTests
+from test_motion_keys import KeyTests, older_legs
 
 
 class Admission(TestCase):
@@ -123,8 +123,9 @@ class Path(TestCase):
 
 
 class Published(KeyTests):
+    @older_legs()
     def test_unsuitable_seat_rolls_back_and_replay_checks_the_report_and_fingers(self):
-        q = keys.prepared(dict(sit(), layers=dict(lapFit="left", upright=False)))
+        q = keys.prepared(dict(sit(), layers=dict(lapFit="left")))
         with memo.job():
             report, data, _ = self.author(**q)
             self.assertFalse(report["keys"]["lapFit"]["kept"])
@@ -142,7 +143,7 @@ class Published(KeyTests):
         for old in (False, True):
             plain = deepcopy(q)
             if old:
-                del plain["layers"]["lapFit"], plain["layers"]["upright"]
+                del plain["layers"]["lapFit"]
             else:
                 plain["layers"]["lapFit"] = False
             with rules.by(53 if old else rules.NOW):
