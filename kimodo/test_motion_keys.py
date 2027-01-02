@@ -648,7 +648,7 @@ class GeometryTests(KeyTests):
             {"frame": 0}, {"frame": 30, "head": {"yawDegrees": 20}},
             {"frame": 60, "pelvis": {"position": [.1, .9, .4], "yawDegrees": 60}}])
         p, root = tracks["root_positions"], tracks["global_rot_mats"][:, 0]
-        np.testing.assert_allclose(p[0], [0, 1, 0], atol=1e-5)
+        np.testing.assert_allclose(p[0], [0, 1.008, 0], atol=1e-3)
         np.testing.assert_allclose(root[0], np.eye(3), atol=1e-5)
         # Frame 30 says nothing about the pelvis, so it is simply on its way there.
         np.testing.assert_allclose(p[30], [.05, .95, .2], atol=.011)
@@ -673,7 +673,7 @@ class GeometryTests(KeyTests):
             self.assertGreaterEqual(np.diff(track).min(), -1e-6)
 
     def test_curves_pass_keys_without_stopping_or_overshooting(self):
-        heights = {0: 1., 15: .7, 30: .55, 45: .55, 60: .98}
+        heights = {0: 1.008, 15: .7, 30: .55, 45: .55, 60: .98}
         result, _, tracks = self.author(frames=61, poses=[
             {"frame": f, "pelvis": {"position": [f*.002, y, 0]}} for f, y in heights.items()])
         p, lowered = tracks["root_positions"], result["keys"]["pelvisLoweredMetres"]
@@ -725,7 +725,7 @@ class GeometryTests(KeyTests):
         keys = result["keys"]
         self.assertTrue(keys["passed"], keys["warnings"])
         self.assertEqual((keys["clearance"], [row["frame"] for row in keys["body"]]), ([], [0, 75]))
-        self.assertIn("pelvis 0.9", keys["body"][1]["body"])
+        self.assertIn("pelvis 1.00", keys["body"][1]["body"])
         self.assertGreaterEqual(len(keys["steps"]), 3)
         self.assertEqual([row["name"] for row in keys["poses"]], ["start", "there"])
         self.assertEqual(keys["pins"][0]["frames"], [0, 75])

@@ -112,7 +112,7 @@ class Trials(solve.Solver):
 
     def __init__(self, p, root, spine):
         self.n, self.p, self.sk = len(p), p, solve.skeleton(77)
-        self.rest = solve.offsets_of(self.sk)
+        self.rest, self.soft = solve.offsets_of(self.sk), {}
         self.r = np.tile(solve.preset("stand")["joints"], (self.n, 1, 1, 1))
         self.r[:, 0] = root
         self.spread(solve.SPINE, vector(spine), slice(None))

@@ -720,11 +720,14 @@ def object_report(objects, frames, carrier=None, world=None):
 
 # ---------------------------------------------------------------- limbs
 
+APART = .08                        # metres from the right ankle to the left one from where on two legs do not cross
+
+
 def straight(pace=0., carries=1.):
     """How long a leg may get, as a share of its full length: where a planted foot pulls the pelvis down, and from where on the knee opens more slowly.
     People stand with the straighter knee bent by about 5 degrees. Up to rules 63 nobody got below 16.
     pace: metres a second that the hip goes over that foot. A leg that somebody passes over quickly keeps its bend, or the knee would snap.
-    carries: 1 for a foot that stands, 0 for one in the air. A kick that got straighter would flick."""
+    carries: 1 for a foot that stands, 0 for one in the air or across the other. A kick that got straighter would flick, and straight legs that cross meet in the thighs."""
     if motion_rules.rule() < 64:
         return .99, .985
     share = carries*(1.-ease((pace-.1)/.3))
@@ -2904,6 +2907,8 @@ class Solver:
             # What the height of who stands upright has added goes first. Only poses that say how high the pelvis is count: a step between two of them says nothing of it.
             high = [row for row in self.args["poses"] if "lifted" in row or "position" in row.get("pelvis", {})]
             room = np.maximum(0., room+np.interp(np.arange(self.n), [row["frame"] for row in high], [row.get("lifted", 0.) for row in high]))
+        across = self.r[:, 0, [0, 2], 0]/np.maximum(np.linalg.norm(self.r[:, 0, [0, 2], 0], axis=1), 1e-9)[:, None]
+        apart = ease(((plans["left"][0]-plans["right"][0])[:, [0, 2]]*across).sum(axis=1)/APART) if motion_rules.rule() >= 64 else 1.
         for side, (point, turned, _, _, pitch) in plans.items():
             hip, knee, ankle = SIDES[side]["leg"]
             target = point.copy()
@@ -2922,7 +2927,7 @@ class Solver:
             gap = start-target
             pace = np.pad(np.linalg.norm(np.gradient(gap[:, [0, 2]], axis=0), axis=1)*FPS, 6, mode="edge")
             pace = np.lib.stride_tricks.sliding_window_view(pace, 13).max(axis=1)
-            most, self.soft[side] = straight(pace, carries)
+            most, self.soft[side] = straight(pace, carries*apart)
             full = most*(np.linalg.norm(self.rest[knee])+np.linalg.norm(self.rest[ankle]))
             level = np.sqrt(np.maximum(0., full**2-gap[:, 0]**2-gap[:, 2]**2))
             # A foot that is written from the body hangs on it. It pulls nothing down, however still it is.

@@ -783,18 +783,19 @@ def upright(args):
     """The request in reference size with the height of people who stand upright. The manual used to say 1.0 for it, which bends the knees by 17 degrees, and
     agents write .985 to 1.0. uprightReport tells where. Who stands has both feet on the ground and does not bend over. In steps that somebody wrote foot by foot
     the other foot would come off, and both ends of a turn on the spot keep their height, or the body bobs between its short steps.
-    A stand of the engine is one, too: a preset, or a first pose that says nothing of the pelvis. Its row gets `standing`, metres above the ground. Every
+    A stand of the engine is one, too: a preset, or a first pose that says nothing of the pelvis. In an edit of a clip only the preset is. Its row gets `standing`, metres above the ground. Every
     raised row says in `lifted` by how much, and where a planted foot needs it the solver takes that back. What the engine has put between the poses, as the weight that changes legs in a speech, goes up by as much as they do.
     A pelvis at a place of a kit counts like a written one. Only seat-approach and seat-stand, where somebody stands before a chair, have a height like that, and the seat
     of the pickup, 1.005: with pelvis@seat in support it stays, without it goes up by 3 mm."""
-    if motion_rules.rule() < 64 or "base" in args or args.get("layers", {}).get("upright") is False:
+    based = "base" in args
+    if motion_rules.rule() < 64 or args.get("layers", {}).get("upright") is False or based and not any("preset" in pose.get("pose", {}) for pose in args["poses"]):
         return args
     import motion_keys_solve as solver
     rows, ground, tilt, feet, parts, yaw, more, known = args["poses"], args.get("groundMetres", 0.), {}, {}, None, 0., {}, []
     flights = [(row["startFrame"], row["endFrame"]) for row in args.get("ballistic", ())]
     turns = [i for i, pose in enumerate(rows) if "turn" in (pose.get("move"), i and rows[i-1].get("move"))]
     for i, pose in enumerate(rows):
-        pelvis, lent = pose.get("pelvis", {}), pose.get("pose", {} if i else dict(preset="stand"))
+        pelvis, lent = pose.get("pelvis", {}), pose.get("pose", {} if i or based else dict(preset="stand"))
         if lent:
             tilt = {} if lent.get("preset") in ("stand", "relaxed") else dict(pitchDegrees=90.)
         if lent or rows[i-1].get("move"):
@@ -818,7 +819,7 @@ def upright(args):
                 more[i] = 0.                                    # Nearly upright, or wherever a seat or a clip has it. Who crouches is on the way there anyhow.
             continue
         more[i] = 0.
-        if (i not in turns and max(tilt.values(), default=0.) <= 20 and all(place[1]-ground < .03 for place in feet.values())
+        if (not (based and "position" in pelvis) and i not in turns and max(tilt.values(), default=0.) <= 20 and all(place[1]-ground < .03 for place in feet.values())
                 and (parts is None or {"left-foot", "right-foot"} <= {*parts} and "pelvis" not in parts) and not any(a <= pose["frame"] <= b for a, b in flights)):
             (x, _, z), turn, leg = pelvis.get("position", (0., 0., 0.)), math.radians(yaw), .854
             # A leg that reaches to the side or ahead does not reach as far down.

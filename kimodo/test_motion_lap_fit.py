@@ -124,7 +124,7 @@ class Path(TestCase):
 
 class Published(KeyTests):
     def test_unsuitable_seat_rolls_back_and_replay_checks_the_report_and_fingers(self):
-        q = keys.prepared(dict(sit(), layers=dict(lapFit="left")))
+        q = keys.prepared(dict(sit(), layers=dict(lapFit="left", upright=False)))
         with memo.job():
             report, data, _ = self.author(**q)
             self.assertFalse(report["keys"]["lapFit"]["kept"])
@@ -142,7 +142,7 @@ class Published(KeyTests):
         for old in (False, True):
             plain = deepcopy(q)
             if old:
-                del plain["layers"]["lapFit"]
+                del plain["layers"]["lapFit"], plain["layers"]["upright"]
             else:
                 plain["layers"]["lapFit"] = False
             with rules.by(53 if old else rules.NOW):

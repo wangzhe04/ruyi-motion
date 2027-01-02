@@ -270,7 +270,8 @@ class Props(unittest.TestCase):
         self.assertEqual(old["keys"]["rules"], 9)
         self.assertNotIn("propSupport", old["keys"]["interaction"])
         self.assertNotIn("task", old["keys"])
-        self.assertEqual(motion_keys.verify(data9, req, old), verified)
+        again = motion_keys.verify(data9, req, old)
+        self.assertEqual(dict(again, maxContactDriftMetres=None), dict(verified, maxContactDriftMetres=None))      # Straighter legs since rules 64.
         with self.assertRaisesRegex(ValueError, "older engine"):
             motion_keys.verify(data9, req, old, new=True)
 

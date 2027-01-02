@@ -171,6 +171,21 @@ class UprightTests(KeyTests):
         self.assertLess(tracks["root_positions"][10, 1], 1.0011)
         self.assertTrue(motion_keys.verify(before, args, old)["passed"])
 
+    def test_a_stand_in_an_edit_is_one_too(self):
+        """Or the body would dip where a clip of today gets the preset in its middle. What an edit writes of the pelvis stays."""
+        rows = dict(base=dict(source="jobs/a/motion.npz"), poses=[dict(frame=10, pose=dict(preset="stand")), dict(frame=90, pelvis=dict(position=[0, .99, 0]))])
+        with rules.by(64):
+            poses = motion_keys.upright(rows)["poses"]
+        self.assertEqual((poses[0]["standing"], poses[1]), (1.008, rows["poses"][1]))
+        for same in (dict(rows, poses=rows["poses"][1:]), dict(rows, layers=dict(upright=False))):
+            self.assertIs(motion_keys.upright(same), same)
+
+    def test_legs_that_cross_stay_bent(self):
+        """Straight ones meet in the thighs. The take passed before people stood upright."""
+        foot = lambda x, z, yaw: dict(position=[x, 0, z], yawDegrees=yaw)      # noqa: E731
+        keys = self.author(poses=[dict(frame=f, leftFoot=foot(-.06, .06, 10), rightFoot=foot(.05, -.07, -5)) for f in (0, 5)])[0]["keys"]
+        self.assertTrue(keys["passed"], keys["warnings"])
+
     def test_the_middle_of_a_walk_is_as_written(self):
         """What the stands have gained goes in the first third of a second and comes back in the last. Also where only one end stands upright."""
         for low in (.985, .96):
