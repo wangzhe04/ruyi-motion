@@ -90,6 +90,7 @@ class Distribution(unittest.TestCase):
             self.assertIn("Motion Engine "+".".join(version().split(".")[:2]), (HERE/name).read_text("utf8")[:900], name)
         self.assertEqual(len(RUNTIME), len(set(s.lower() for s in RUNTIME)))
         self.assertIn("motion_library.py", RUNTIME)
+        self.assertIn("motion_text.py", RUNTIME)
         # A pack that lies in the checkout stays out of the public package.
         self.assertFalse([entry for entry in RUNTIME if entry.startswith("library/")])
         names = {p.stem: p.name for p in HERE.glob("*.py")}

@@ -251,13 +251,21 @@ def run_model(args, progress, run, *, role="motion", estimate=2048):
             progress("GPU memory preflight")
             estimate = compute.setting("RUYI_MOTION_ESTIMATE_MIB", estimate, 65536) or estimate
             encoder = os.environ.get("TEXT_ENCODER_DEVICE", "cpu")
-            if encoder != "cpu":
-                estimate += 16384
-            budget = compute.preflight(torch, estimate)
-            if (not budget["fits"] and encoder != "cpu" and requested == "auto"):
+            # Drawing streams one layer. Scoring and the editor still load the whole encoder.
+            drawing = "segments" in args
+            extra = 2048 if drawing else 16384
+            if encoder != "cpu" and drawing:
+                # Preflight measures the current card only.
+                supported = encoder in ("auto", "cuda", "cuda:0") and torch.cuda.is_bf16_supported(including_emulation=False)
+                encoder = "cuda" if supported else "cpu"
+                os.environ["TEXT_ENCODER_DEVICE"] = encoder
+                if not supported:
+                    report["encoderFallback"] = "cpu"
+            budget = compute.preflight(torch, estimate + (extra if encoder != "cpu" else 0))
+            if not budget["fits"] and encoder != "cpu" and (drawing or requested == "auto"):
                 os.environ["TEXT_ENCODER_DEVICE"] = "cpu"
                 report["encoderFallback"] = "cpu"
-                budget = compute.preflight(torch, estimate - 16384)
+                budget = compute.preflight(torch, estimate)
             report.update(budget)
             if budget["fits"]:
                 report["device"] = "cuda"
@@ -336,12 +344,30 @@ def generate(job, args, progress):
     return result
 
 
+def _drawing_encoder(segments, progress, device):
+    """Kimodo asks for one segment at a time. Prepare the group on the first call."""
+    encoder = None
+
+    def encode(texts):
+        nonlocal encoder
+        if encoder is None:
+            from motion_text import TextEncoder
+            from plugin import HUB
+            encoder = TextEncoder(HUB, HOME, device)
+            encoder.prepare([segment["text"] for segment in segments], progress)
+        return encoder(texts)
+
+    return encode
+
+
 def _generate(args, progress, device):
     from kimodo import load_model
     model_name = args.get("model", DEFAULT)
     progress("loading " + model_name + " / " + device)
     with timed(progress, "modelLoadMs"):
-        model = load_model(model_name, device=device)
+        target = os.environ.get("TEXT_ENCODER_DEVICE", "cpu") if device == "cuda" else "cpu"
+        encoder = _drawing_encoder(args["segments"], progress, target)
+        model = load_model(model_name, device=device, text_encoder=encoder)
     if "promptBatch" in args:
         from functools import partial
         from motion_prompt_batch import generate as generate_prompts

@@ -297,7 +297,7 @@ def resting(r, p, drawn, sk, share):
 PART, SHAKE = .5, 5                                                # How much of a drawing is used, and the frames over which its quick shake is taken out.
 MISS = .01                                                         # Metres that a hand may stay away from where the poses have it.
 LEAST = .1                                                         # Of a drawing. With less there is no point in saying that it was used.
-NEEDS = 20                                                         # Gigabytes. Measured: the text encoder asks for 19.6 at once.
+NEEDS = 4                                                          # Approximate headroom in GiB for streaming text, in addition to the motion model.
 TRIES, WORSE = 3, 8                                                # WORSE: points of the score that the drawing may cost. It passes every check either way.
 JERKS = "pose_jump", "limb_snap"                                    # Of what is said about the flow, the harm that sits in a few frames.
 
@@ -445,7 +445,7 @@ def choose(keyed, clips, args, frames, at, sk, before, measure, progress=lambda 
 
 
 def _left():
-    """Gigabytes that Windows still gives to programs, or None elsewhere. The model that reads the text needs more than most computers have to spare."""
+    """GiB that Windows can still commit, including the page file, or None elsewhere."""
     if sys.platform != "win32":
         return None
     import ctypes
@@ -579,7 +579,7 @@ def perform(job, original, args, stepped, notes, sourced, detours, ways, motion,
         file.write_bytes(solved)
         said = str(exc)[:300] or type(exc).__name__
         if doing == "The model could not draw" and free is not None and free < NEEDS and not {"GPU", "CUDA"} & set(said.replace(":", " ").split()):
-            said = f"{said[:160].rstrip('.')}. Windows had {free:.0f} GB of memory left, the page file included, and reading the text takes about {NEEDS}. Close other programs and send it again"
+            said = f"{said[:160].rstrip('.')}. Windows had {free:.0f} GiB of memory left, the page file included. Allow about {NEEDS} GiB for text in addition to the motion model. Close other programs and send it again"
         return keep(f"{doing}: {said}", **beside)
 
 
