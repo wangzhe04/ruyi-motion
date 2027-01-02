@@ -1354,7 +1354,7 @@ def _outside(point, spots, margin=.05):
 
 def support(scene, request, window=None):
     """Something carries the body in every frame, or it flies as gravity says. A slow body has its weight over what carries it."""
-    stage, (spots, _), found = scene.stage, scene.carried(), []
+    stage, (spots, seated), found = scene.stage, scene.carried(), []
     # A foot that slides over the floor carries too, though it should not slide.
     empty = np.array([not row for row in spots]) & (np.min([row["gap"].min(axis=1) for row in scene.feet().values()], axis=0) > .04*stage.size)
     args, height = stage.args or {}, scene.com[:, 1]/stage.size
@@ -1398,6 +1398,31 @@ def support(scene, request, window=None):
                           f"Shift the pelvis {step_in_words([move[0], 0., move[1]])} {request.where(f)}, set a foot under it, or let a hand hold on.", value=away[f],
                           part="torso", at=stage.joint("Hips")[f], weight=1+4*away[f], wide=2., mask=mask,
                           edit=(request.place(f, "pelvis", [move[0], 0., move[1]], stage) or (None, None))[1]))
+    if motion_rules.rule() >= 64 and (stage.obstacles or stage.args):
+        found += _leans_out(scene, request, spots, seated, ground, norm(smooth)/stage.size, [row["frames"] for row in found if row["kind"] == "off_balance"], window)
+    return found
+
+
+def _leans_out(scene, request, spots, seated, ground, speed, told, window):
+    """Somebody who stands nearly still with the weight beside the soles themselves. One of twenty recorded people gets 3 cm out for so long. Who sits, leans on
+    a hand or is down on the floor is held by more than the soles."""
+    stage, found, row = scene.stage, [], motion_rules.at("balance.still")
+    free = (speed < row["slow"]) & ~seated & (stage.joint("Hips")[:, 1]-stage.ground > .55*stage.size)
+    for touch in scene.touches:
+        if not touch.get("carried"):
+            free[touch["start"]:touch["end"]] = False
+    for a, b in told:
+        free[max(0, a-4):b+4] = False
+    away = np.array([_outside(ground[f], spots[f], row["sole"]) if free[f] and spots[f] else 0. for f in range(stage.n)])/stage.size
+    for a, b in runs(away > row["far"], row["frames"]):
+        if window and (b <= window[0] or a >= window[1]):
+            continue
+        f = a+int(away[a:b].argmax())
+        nearest = np.mean(spots[f], axis=0)-ground[f]
+        move = nearest/max(np.linalg.norm(nearest), 1e-9)*(away[f]+.03)*stage.size
+        found.append(find("off_balance", "warning", (a, b), f, f"The weight is {away[f]*100:.0f} cm beside the soles in frames {a} to {b-1}, while the body stands nearly still. Nobody stands like that without falling.",
+                          f"Shift the pelvis {step_in_words([move[0], 0., move[1]])} {request.where(f)}, or set a foot under it.", value=away[f], part="torso", at=stage.joint("Hips")[f],
+                          weight=.6+4*away[f], wide=2., edit=(request.place(f, "pelvis", [move[0], 0., move[1]], stage) or (None, None))[1]))
     return found
 
 

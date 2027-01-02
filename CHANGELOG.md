@@ -29,6 +29,7 @@
 - 规则 64：手只差一点没到时，引擎自己把躯干多转几度，最多 25 度，胯和脚的位置照写的来。只改本来不合格、改完错误变少的动作。回执的 `keys.reachLean` 列出改成的度数，可以直接抄进请求。`layers.reachLean: false` 保留原来的躯干。手有接触窗口或 `support` 时，提示也会先说躯干该写几度。
 - 规则 64：低头看东西时，眼睛和胸口会分担，不再只折脖子。看地上时头比胸低 35 度左右，以前到 55 度。写了 `spine.leanDegrees` 的姿势，躯干照写的来。
 - 规则 64：首尾写成同一个姿势时，身子会回到开头的位置。以前引擎加的重心偏移留在结尾，会差 2 厘米多。
+- 规则 64：人差不多站着不动，重心却在脚底外面 4 厘米以上时，就会提醒，并写明骨盆往哪边挪多少。以前差 10 厘米才说，还给脚多算了 5 厘米。
 - 只写了 `origin` 的物体当作整段停在那里。`ease` 写在手、脚或骨盆里时，当作整个姿势的。两种读法都会在回答里说明。
 - 合格的动作也会提醒两件事：坐着时空着的手停在大腿上方，没有放下；请求里说喝，杯子却没到嘴边。两条都不影响合格。
 - 请求里有 `between` 时，回答会提醒：之后改姿势也要继续带着它。`poses`、`objects`、`obstacles` 写成读不懂的形状时，会说明是哪一处、该怎么写。`way` 放弃迈步时写出真正的原因。
@@ -71,6 +72,7 @@
 - Rules 64: where a hand falls only a little short, the engine turns the trunk on by some degrees, 25 at most. The written places of hips and feet stay. Only a take that fails without it is changed, and only if it has fewer errors afterwards. `keys.reachLean` in the receipt lists the degrees, ready to be written into the request, and `layers.reachLean: false` keeps your own trunk. Hints now also say how far to lean where a contact window or `support` holds the hand.
 - Rules 64: for a look at something low, the eyes and the chest help, so the neck no longer folds alone. Looking at the floor, the head is about 35 degrees below the chest, before up to 55. In a pose with `spine.leanDegrees` the trunk stays as written.
 - Rules 64: a clip whose first and last pose are written the same brings the body back to where it began. Before, the weight shift added by the engine was still there at the end, more than 2 cm off.
+- Rules 64: somebody who stands nearly still with the weight 4 cm or more beside the soles gets a warning that says where to shift the pelvis, and by how much. Before, it took 10 cm, plus 5 for the size of a foot.
 - An object that has only an `origin` stands there all the time. `ease` inside a hand, a foot or the pelvis is read as that of the whole pose. The answer says both.
 - Two things are mentioned in a take that passes: an idle hand in the air over the lap of somebody who sits, and a request to drink in which the cup never comes to the lips. They fail nothing.
 - A request with `between` is told to keep it when a pose changes afterwards. Where `poses`, `objects` or `obstacles` have a shape that cannot be read, the answer names the place and shows how it is written. Where `way` gives up a step, it says the real reason.
