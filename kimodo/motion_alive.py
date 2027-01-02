@@ -12,6 +12,7 @@ import motion_timeline
 FPS = 30
 PARTS = ("sway", "breath", "drag", "head", "shoulders")
 SHIFT = 8                                     # frames to turn to a new look
+BACK = 14.                                    # frames in which a clip that ends as it starts leaves that pose and is back in it
 STYLES = ("tired", "heavy", "proud", "nervous", "exaggerated")
 
 
@@ -330,6 +331,8 @@ class Life:
         """How much every frame belongs to each reach of a hand: up while the hand goes, a little longer than the hand needs, and down again."""
         import numpy as np
         rows = []
+        # A clip that ends in the pose in which it starts has its weight and its look there again, also with a hand that stays where it began.
+        home = ease(self.t/BACK)*ease((self.n-1.-self.t)/BACK) if self.loop and motion_rules.rule() >= 64 else 1.
         for side, leaves, arrives, stays, at in self.reaches:
             go, back = max(6., min(14., arrives-leaves)), 16.
             # The eyes are the first, then the head, then the hand.
@@ -340,7 +343,7 @@ class Life:
                 if side in gait.get("reaching", ()) and leaves < gait["endFrame"] < arrives:
                     leaves = gait["endFrame"]
             work = ease((self.t-leaves)/max(6., arrives-leaves))*(1.-ease((self.t-stays)/back))
-            rows.append((side, look, work, np.array(at, float)))
+            rows.append((side, look*home, work*home, np.array(at, float)))
         return rows
 
     def ring(self, track, cap):
