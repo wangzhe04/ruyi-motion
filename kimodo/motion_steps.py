@@ -17,6 +17,9 @@ LAST_ROLL = 46.                               # a shorter push off when bringing
 SWAY, TRANSFER = .032, .042                  # metres to the loaded side, and before the first step
 PULSE = .12                                  # share of forward speed gained and lost between landings
 BUILD, BRAKE, SETTLE = 51, 78, 14            # whole ramps, including the slow ends, and rest after the closing step
+# Standing to standing, the fifth percentile of time divided by 1.15 + 1.25 seconds per metre
+# was 75.955% in 118 recorded clips from 14 sets.
+QUICK_WALK = .75955
 BEND = 30.                                   # degrees of travel heading between successive heel strikes
 # Degrees: toes up at the heel strike, heel up when the toes leave, and the same two for a step backwards.
 STRIKE, ROLL, BACK_STRIKE, BACK_ROLL = 18., 54., 26., 16.
@@ -487,7 +490,9 @@ def _gait(scene, path, feet, final, free, last, ground, wishes=(), count=None):
             clearance = 0. if path.placed else PASSED
             if (whip <= WHIP and gap >= min(room, APART)-1e-6
                     and np.abs(np.diff(revised["pelvis"][:, 1], 2)).max() < .012
-                    and revised["skin"] >= clearance and revised["deepest"] <= max(EASY, tracks["deepest"])):
+                    # Extension fits both ankles exactly. Leave impossible footprints
+                    # to the capped solver, which reports the missing reach.
+                    and revised["skin"] >= clearance and revised["deepest"] <= min(MAX_DROP, max(EASY, tracks["deepest"]))):
                 revised["walking"] = True
                 return revised, steps, None, [], gap
     return tracks, swings, hurry, unmet, room
@@ -865,7 +870,9 @@ def _tracks(scene, path, where, stances, swings, closing, *, walking=False):
         keys = {0: drop[0], end: drop[-1], **high}
         for row, f in zip(swings, sorted(low)):
             land = row["land"]["land"]
-            keys[f] = max(asked[land]+.0025, low[f]-.010)
+            # Even a short stride loads the knee. Keep about 2 cm below the
+            # vault (recorded hip excursion 3.3 cm, middle 80% 1.9 to 5.4 cm).
+            keys[f] = max(asked[land]+.0025, low[f]-.010, .022-rise[f])
         frames = sorted(keys)
         curve = PchipInterpolator(frames, [keys[f] for f in frames])(np.arange(count))
         for f in low:
@@ -977,8 +984,8 @@ def extend(gait, rotations, positions, sk):
     Keep its bend plane, the turn of the shin and the world angle of the foot.
     """
     import numpy as np
-    from motion_edit import _swing, _unit
-    from motion_keys_solve import SIDES as LEGS, apply, ease, foot_height, inv, offsets_of
+    from motion_edit import _swing, _unit, solve_limb
+    from motion_keys_solve import SIDES as LEGS, apply, ease, foot_height, forward, inv, offsets_of
     start, end = gait["startFrame"], gait["endFrame"]
     walking = end-start+1
     span = slice(start, gait.get("standUntil", end)+1)
@@ -995,6 +1002,11 @@ def extend(gait, rotations, positions, sk):
             stand *= ease(t[::-1]/12.)
         stand *= ease((height-gait["pelvis"][-1][1]+.012)/.009)
         height += .012*stand
+    if gait.get("carrying"):
+        # The arms have already been solved against the moving load. Save
+        # both wrists before tipping the trunk or straightening the knees.
+        joints = (0, 1, 2, 3, *LEGS["left"]["arm"], *LEGS["right"]["arm"])
+        original, grips = forward(r, p, sk, rest, joints)
     root = r[:, 0].copy()
     _balance_rotations(gait, r[:walking])
     legs, limits = [], []
@@ -1028,9 +1040,21 @@ def extend(gait, rotations, positions, sk):
         acceleration = np.diff(height, 2)
         height[1:-1] -= .25*np.maximum(0., -acceleration-.0036)*weight[1:-1]
         excess = .25*np.maximum(0., acceleration-.0036)*weight[1:-1]
-        height[:-2] -= excess
-        height[2:] -= excess
+        # On a slope one neighbour can already be lower than the valley.
+        # Lower only the higher neighbours. Each can give up to half the
+        # difference here, since the other side can ask for the same frame.
+        left = np.minimum(excess, .5*np.maximum(0., height[:-2]-height[1:-1]))
+        right = np.minimum(excess, .5*np.maximum(0., height[2:]-height[1:-1]))
+        height[:-2] -= left
+        height[2:] -= right
     p[:, 1] = height
+    if gait.get("carrying"):
+        world, xyz = forward(r, p, sk, rest, joints)
+        for side in SIDES:
+            forearm, wrist = LEGS[side]["arm"][-2:]
+            world[:, wrist] = original[:, wrist]
+            r[:, wrist] = inv(world[:, forearm]) @ world[:, wrist]
+            solve_limb(r, dict(global_rot_mats=world, posed_joints=xyz), sk, side+"-hand", grips[:, wrist]-xyz[:, wrist])
     for hip, knee, ankle, top, mid, foot, offset, goal, l1, l2, a, b in legs:
         delta = goal-p-offset
         d = np.linalg.norm(delta, axis=1, keepdims=True)
@@ -1579,10 +1603,10 @@ def expand(args, scene=None, gestures=()):
                          f"Give it about {hurry[1]} frames.")
         level = rules.rule() >= 64 and path.forward and path.turned.sum() < 1. and min(path.written)-ground >= .98-1e-6
         # The time of an approach was found enough by the one who planned it.
+        usual = 1.15+1.25*path.distance
         if (level and not hurry and not last and not _alone(rows[0]) and len(steps) >= 3 and first not in args.get("_approaches", {})
-                and (final_frame-first)/30. < .45*(1.15+1.25*path.distance)):
-            # Less than half the time of most people is a hurry. A brisk walk is none, and a note on every ordinary one teaches nothing.
-            notes.append(f"People usually take {1.15+1.25*path.distance:.1f} seconds to walk from rest to rest {between}.")
+                and (final_frame-first)/30. < QUICK_WALK*usual):
+            notes.append(f"People usually take {usual:.1f} seconds to walk from rest to rest {between}.")
         if room < CROSSED:
             notes.append(f"One leg passes through the other {between}, because the body turns while it travels another way. "
                          "Turn on the spot first with move=turn, then walk where it faces.")
@@ -1670,6 +1694,10 @@ def expand(args, scene=None, gestures=()):
             gaits[-1]["reaching"] = reaching
         if gait.get("walking"):
             gaits[-1]["walking"] = True
+            load = rows[0].get("leftHand", {}).get("space")
+            if (load and any(obj["name"] == load for obj in args.get("objects", ()))
+                    and all(row.get(s+"Hand", {}).get("space") == load for row in (rows[0], rows[-1]) for s in SIDES)):
+                gaits[-1]["carrying"] = True
             _balance(gaits[-1], steps, hands, held, arms, ground)
             if (rows[-1].get("lifted") and not rows[-1].get("move") and not _reaching_low(rows[-1], ground)
                     and all(abs(final[s]["height"]-ground) < .005 and not final[s]["pitch"] for s in SIDES)):
