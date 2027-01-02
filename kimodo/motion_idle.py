@@ -44,23 +44,21 @@ def _busy(args, side, carrying=False, *, windows=True, resting=False):
     return any(r.get("joint") in parts or r.get("part") in parts or carrying and "object" in r for r in checks)
 
 
-def _clear(args, point, objects, gap=.12):
+def _clear(args, point, objects, gap=.12, *, per_frame=False):
     """Check the whole path of moving solids, in their original axes."""
     import numpy as np
     from motion_solids import known
     size = args.get("characterScale", 1.)
-    if np.min(np.asarray(point)[..., 1]) <= args.get("groundMetres", 0.)+gap:
-        return False
-    if any(np.linalg.norm(at-point, axis=1).min() <= gap for _, at in objects.values()):
-        return False
+    clear = np.asarray(point)[..., 1] > args.get("groundMetres", 0.)+gap
+    for _, at in objects.values():
+        clear &= np.linalg.norm(at-point, axis=1) > gap
     for row in args.get("obstacles", ()):
         local = np.asarray(point)
         if row.get("object") in objects:
             turn, at = objects[row["object"]]
             local = np.einsum("nji,nj->ni", turn, local-at)+at[0]
-        if known(row).distance(local*size, within=.13*size).min() <= gap*size:
-            return False
-    return True
+        clear &= known(row).distance(local*size, within=.13*size) > gap*size
+    return clear if per_frame else bool(clear.all())
 
 
 def _plain(hand, space="world"):
@@ -466,6 +464,22 @@ def _paired_place(row):
     return math.dist(left["position"][1:], right["position"][1:]) < .06
 
 
+def _withdraw(p, q):
+    """Both hands have opened and go from the same object to a point clear of it."""
+    if not _paired_place(q):
+        return False
+    space = p["leftHand"].get("space", "world")
+    if space in ("world", "chest", "pelvis") or q["leftHand"].get("space") != space:
+        return False
+    for side in SIDES:
+        a, b = p[side+"Hand"], q[side+"Hand"]
+        if any(h.get("fingers", "relaxed") not in ("open", "relaxed") or "thumb" in h for h in (a, b)):
+            return False
+        if math.hypot(*b["position"])-math.hypot(*a["position"]) < .1:
+            return False
+    return True
+
+
 def release(life, side, point):
     """Ease one hand out of a two-handed placement a few frames later.
     Delay only the free part of the withdrawal, never a key or a hold."""
@@ -476,6 +490,10 @@ def release(life, side, point):
     poses = [p for p in life.poses if "leftHand" in p or "rightHand" in p or "pose" in p]
     spans = [(p["frame"], q["frame"]) for p, q in zip(poses, poses[1:])
              if _paired_place(p) and _pair(q, "relax") and q["frame"]-p["frame"] >= 12]
+    if life.quiet:
+        spans.extend((p["frame"], q["frame"]) for p, q in zip(poses, poses[1:])
+                     if _paired_place(p) and _withdraw(p, q) and q["frame"]-p["frame"] >= 12
+                     and life.quiet.room[p["frame"]:q["frame"]].min() > 0.)
     if (not spans or side == _leader(life) or any(_busy(args, who, windows=False) for who in SIDES)
             or any(p.get("move") == "jump" for p in life.poses)):
         return point

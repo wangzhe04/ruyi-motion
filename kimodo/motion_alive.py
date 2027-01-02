@@ -7,6 +7,7 @@ from functools import cached_property
 import math
 
 import motion_idle
+import motion_quiet
 import motion_rules
 import motion_timeline
 
@@ -286,6 +287,11 @@ class Life:
         self.args, self.n, self.t, self.poses = args, n, np.arange(n, dtype=float), args.get("poses", ())
         self.spec, self.look = spec_of(args), look_of(args)
         self.on = wanted(args) or bool(args.get("_idlePaths"))
+        self.quiet = None
+        # The key solver supplies its clock even at normal speed. A finished
+        # take being restyled supplies only support marks, without arm keys
+        # or the full set of constraints needed to move the seat safely.
+        self.authored = clock is not None or any(p.keys()-{"frame", "support"} for p in self.poses)
         self.loop = closed(self.poses)
         flights, planned = ([(row["startFrame"], row["endFrame"]) for row in args.get(key, ())] for key in ("ballistic", "gait"))
         self.still = [*flights, *planned]
@@ -391,6 +397,8 @@ class Life:
         self.feel(p, turned[:, 0])
         if not self.on:
             return turned, p
+        if self.authored and motion_quiet.available(self):
+            self.quiet = motion_quiet.Quiet(self, p)
         turned, start, p, look = turned.copy(), p, p.copy(), self.look
         loose = self.free*(1.-self.seat)
         p += self.ring(p, .016)*loose[:, None]
@@ -423,6 +431,8 @@ class Life:
             # The hip of the standing leg rises.
             tilt[:, 2] -= 95.*side
             tilt[:, 0] += 1.2*size*still*wander(self.n, (7.7, 4.1), 3.1, self.loop)
+            if self.quiet and self.quiet.seated.any():
+                self.quiet.rock(tilt, p, size)
         self.p = p
         gain = (self.gain*(1.-self.carried))[:, None]
         self.shift = self.shift*gain[:, 0]
@@ -452,10 +462,14 @@ class Life:
         """Degrees of the spine: forward, to the left, turned left."""
         import numpy as np
         self.inhale = self.breath()
+        if self.quiet:
+            self.inhale *= 1.+.65*self.quiet.seated
         if not self.on:
             return lean, side, twist
         look, asked = self.look, np.stack((lean, side, twist), axis=1)
         out = asked+self.ring(asked, 6.)+self.push(asked)
+        if self.quiet and self.quiet.counter is not None:
+            out[:, :2] += self.quiet.counter
         out[:, 0] += 1.8*self.sink
         for leaves, _ in self.sets_off:
             # The body falls into the first step.
@@ -472,6 +486,8 @@ class Life:
         out[:, 1] += 80.*self.shift
         size = self.spec["drag"]*(1.+look["drag"])
         if size > 0:
+            if self.quiet:
+                self.quiet.settle(out, size)
             along, across = np.sum(self.a*self.front, axis=1), np.sum(self.a*self.left, axis=1)
             late = spring(np.stack((-along, -across), axis=1)*.26*(self.ground*(.4+.6*(1.-self.seat)))[:, None], 1.7, .45, self.loop)*size
             out[:, 0] += np.clip(late[:, 0], -7., 7.)
@@ -501,6 +517,8 @@ class Life:
         # Who looks at something still sees it with a bent neck.
         out[:, 1] += look["nod"]*(.45 if gazing else 1.)
         if size:
+            if self.quiet and not gazing:
+                self.quiet.settle(out, size*(1.+look["drag"]), head=True)
             calm = .3+.7*self.calm
             out[:, 0] += .9*size*calm*wander(self.n, (4.7, 2.6, 1.7), 4.2, self.loop)
             out[:, 1] += .7*size*calm*wander(self.n, (3.9, 2.2), 5.3, self.loop)
@@ -584,7 +602,10 @@ class Life:
             swung = spring(push*.1, 1.15 if side == "left" else 1.05, .24, self.loop)*size
             out += np.clip(swung, -20., 20.)*[1., .5]
         out[:, 1] = np.maximum(out[:, 1], -5.)
-        return motion_idle.follow(self, side, out)*self.arm_gain[side][:, None]
+        out = motion_idle.follow(self, side, out)
+        if self.quiet and self.quiet.strength:
+            out += self.quiet.hanging(side)
+        return out*self.arm_gain[side][:, None]
 
     def bend(self, side):
         """Degrees that the elbow of a hanging arm is bent: it is never straight at rest, and the two are not alike."""
@@ -597,7 +618,7 @@ class Life:
         import numpy as np
         point = motion_idle.guide(self, side, motion_idle.release(self, side, point))
         if not self.on or not (mine > 0).any():
-            return motion_idle.breathe(self, side, point, chest), np.zeros(self.n)
+            return self.waiting(side, point, chest, np.zeros(self.n))
         rotation, origin = chest
         local = np.einsum("nji,nj->ni", rotation, point-origin)
         look, sign = self.look, 1. if side == "left" else -1.
@@ -625,7 +646,13 @@ class Life:
             # The hand trails: led by its back it closes, led by its palm it bends back. It flicks on when the arm stops.
             wrist = spring(-np.sum(way*facing, axis=1)*(2*np.pi*2.6/FPS)**2*7., 2.6, .4, self.loop)*size
             wrist = np.clip(wrist, -20., 20.)*away
-        return motion_idle.breathe(self, side, point, chest), wrist
+        return self.waiting(side, point, chest, wrist)
+
+    def waiting(self, side, point, chest, wrist):
+        point = motion_idle.breathe(self, side, point, chest)
+        if self.quiet:
+            return self.quiet.placed(side, point, chest, wrist)
+        return point, wrist
 
     def clear(self, local):
         """0 for a hand that touches its own trunk or head, 1 for one in the air. local is seen from the chest."""
