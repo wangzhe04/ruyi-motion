@@ -50,11 +50,9 @@ class StepTests(unittest.TestCase):
                     continue
                 args, notes = go(pose(0, move="walk", steps=wanted), pose(100, z=2., support=end))
                 self.assertEqual(len(args["gait"][0]["falls"]), wanted)
-                if end == BOTH and wanted >= 6:
-                    self.assertEqual(len(notes), 1)
-                    self.assertIn("3.6 seconds", notes[0])
-                else:
-                    self.assertEqual(notes, [])
+                # 100 frames over 2 m is 91% of the usual time. More short steps
+                # do not put it below the recorded fifth percentile (75.955%).
+                self.assertEqual(notes, [])
                 self.assertTrue(all("steps" not in p for p in args["poses"]))
         turned = go(pose(0, move="turn", steps=4), pose(60, yaw=90))[0]
         self.assertEqual(len(turned["gait"][0]["falls"]), 4)
@@ -220,6 +218,12 @@ class ForwardWalkTests(unittest.TestCase):
             args = dict(poses=rows, _writtenTwists=written)
             poses = motion_keys.walked(args, None, 156)[0]["poses"]
             self.assertEqual(any(p.get("spine", {}).get("twistDegrees") for p in poses), not written)
+
+    def test_time_note_below_the_recorded_fifth_percentile(self):
+        # 75.955% of the usual 4.4 s over 2.6 m falls between frames 100 and 101.
+        for frames, expected in ((100, True), (101, False)):
+            _, notes = go(pose(0, move="walk"), pose(frames, z=2.6))
+            self.assertEqual(notes, [f"People usually take 4.4 seconds to walk from rest to rest between frames 0 and {frames}."] if expected else [])
 
     def test_cruise_and_ramps_share_the_written_time(self):
         gait = go(pose(0, move="walk"), pose(210, z=5.))[0]["gait"][0]
