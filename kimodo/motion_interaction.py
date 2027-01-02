@@ -1331,23 +1331,29 @@ def _lean(stage, f):
     return float(np.degrees(np.arctan2(np.hypot(up[0], up[2]), up[1])))
 
 
+def _hull(spots):
+    """Corners around these places, each (x, z), in order. A few places in every frame: a library that starts anew for each of them takes fifty times as long."""
+    spots, rim = sorted(set(spots)), []
+    for way in (spots, spots[::-1]):
+        side = []
+        for x, z in way:
+            while len(side) > 1 and (side[-1][0]-side[-2][0])*(z-side[-2][1]) <= (side[-1][1]-side[-2][1])*(x-side[-2][0]):
+                side.pop()
+            side.append((x, z))
+        rim += side[:-1]
+    return rim or spots
+
+
 def _outside(point, spots, margin=.05):
     """How far a point on the floor is outside the hull of these spots, less a margin for the size of a foot."""
-    spots = np.unique(np.round(np.array(spots, float), 4), axis=0)
-    best = np.inf
-    if len(spots) > 2:
-        from scipy.spatial import ConvexHull, QhullError
-        try:
-            hull = ConvexHull(spots)
-            if (hull.equations[:, :2] @ point+hull.equations[:, 2]).max() <= 0:
-                return 0.
-            spots = spots[hull.vertices]
-        except QhullError:
-            pass
-    for a, b in zip(spots, np.roll(spots, -1, axis=0)):
-        t = np.clip((point-a) @ (b-a)/max((b-a) @ (b-a), 1e-12), 0, 1)
-        best = min(best, float(np.linalg.norm(a+t*(b-a)-point)))
-    return max(0., best-margin)
+    x, z = float(point[0]), float(point[1])
+    rim, best, out = _hull(map(tuple, np.round(np.array(spots, float), 4).tolist())), math.inf, False
+    for (ax, az), (bx, bz) in zip(rim, rim[1:]+rim[:1]):
+        u, v = bx-ax, bz-az
+        out |= u*(z-az) < v*(x-ax)
+        t = min(1., max(0., ((x-ax)*u+(z-az)*v)/max(u*u+v*v, 1e-12)))
+        best = min(best, math.hypot(ax+t*u-x, az+t*v-z))
+    return max(0., best-margin) if out or len(rim) < 3 else 0.
 
 
 # ---------------------------------------------------------------- support

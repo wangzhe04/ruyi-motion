@@ -1068,7 +1068,7 @@ def keyframe(job, args, progress, *, close=None):
     written = original["poses"]                                    # The ways fill in what nobody wrote, and the summary says which is which.
 
     def made(args, name="motion.npz"):
-        """The solved take of this request as a file, and its report."""
+        """The solved take of this request as a file, and its report. take.judge() adds how it reads to an animator, where nobody has yet."""
         stepped, notes, sourced = walked(args, base, frames)
         progress("solving bodies, hands and contacts")
         args, stepped, (r, p, contacts, detours, leans) = solved(args, stepped, base, frames, sourced, sk, progress)
@@ -1090,21 +1090,23 @@ def keyframe(job, args, progress, *, close=None):
             motion.update({key: torch.from_numpy(track) for key, track in native.items()})
         with timed(progress, "exportMs"):
             save_kimodo_npz(str(job / name), motion)
-        values, details, readout = arrays(job / name), [], dict(written=written)
+        values, details, readout, rest = arrays(job / name), [], dict(written=written), []
         keys = (drafted(args, solver.replay(values, sk), sk, ways) if args.get("draft") else
-                assess(args, stepped, notes, values, sk, base, sourced, detours, details, ways, selection=selection, readout=readout if "between" not in args else None))
-        return SimpleNamespace(args=args, stepped=stepped, notes=notes, sourced=sourced, contacts=contacts, detours=detours, leans=leans, face=face, motion=motion, kept=kept,
+                assess(args, stepped, notes, values, sk, base, sourced, detours, details, ways, selection=selection, readout=readout if "between" not in args else None,
+                       rest=rest if motion_reach.wanted(args) else None))
+        return SimpleNamespace(judge=lambda: rest and rest.pop()(), args=args, stepped=stepped, notes=notes, sourced=sourced, contacts=contacts, detours=detours, leans=leans, face=face, motion=motion, kept=kept,
                                values=values, keys=keys, details=details, readout=readout)
     import motion_reach
     take, lent = made(args), None
     if motion_reach.short(args, take.keys):
         if found := motion_reach.propose(args, sk):
             other = made(motion_reach.merged(args, found["poses"]), "reach.npz")
-            if motion_reach.helped(take.keys, other.keys) and not motion_reach.sunk(*(solver.replay(one.values, sk) for one in (take, other)), args, sk):
+            if motion_reach.helped(take, other) and not motion_reach.sunk(*(solver.replay(one.values, sk) for one in (take, other)), args, sk):
                 take, lent, original = other, found, motion_reach.kept(original, args, found["poses"])
                 (job / "reach.npz").replace(job / "motion.npz")
             else:
                 (job / "reach.npz").unlink()
+    take.judge()
     args, stepped, notes, sourced, contacts, detours, leans = take.args, take.stepped, take.notes, take.sourced, take.contacts, take.detours, take.leans
     face, motion, kept, values, keys, details, readout = take.face, take.motion, take.kept, take.values, take.keys, take.details, take.readout
     if not args.get("draft"):
@@ -1645,8 +1647,9 @@ def drafted(args, tracks, sk, ways=None):
     return dict(keys, ways=ways) if ways else keys
 
 
-def assess(asked, args, notes, data, sk, base, sourced, detours, details=None, ways=None, *, selection=None, solved=None, readout=None):
-    """The whole report, from the request and the delivered file alone. verify builds it again and compares."""
+def assess(asked, args, notes, data, sk, base, sourced, detours, details=None, ways=None, *, selection=None, solved=None, readout=None, rest=None):
+    """The whole report, from the request and the delivered file alone. verify builds it again and compares. With a list `rest` it ends before the part that takes
+    longest and that no verdict waits for, how the take reads to an animator, and puts into the list what adds it."""
     import motion_keys_solve as solver
     from motion_edit import placement
     tracks = solver.replay(data, sk)
@@ -1691,12 +1694,18 @@ def assess(asked, args, notes, data, sk, base, sourced, detours, details=None, w
         load_clearance(keys, asked, tracks, sk)
     if spot := placement(data["root_positions"], args.get("characterScale", 1.)):
         keys["placement"] = spot
-    keys["interaction"], keys["rules"] = interaction(asked, tracks, sk, base, keys, details, readout=readout), motion_rules.rule()
-    if ways:
-        keys["ways"] = ways
-    if trace["detours"]:
-        # Here an arm swings over directly, because the straight way of its hand would whirl it around.
-        keys["detours"] = trace["detours"]
+
+    def judge():
+        keys["interaction"], keys["rules"] = interaction(asked, tracks, sk, base, keys, details, readout=readout), motion_rules.rule()
+        if ways:
+            keys["ways"] = ways
+        if trace["detours"]:
+            # Here an arm swings over directly, because the straight way of its hand would whirl it around.
+            keys["detours"] = trace["detours"]
+    if rest is None:
+        judge()
+    else:
+        rest.append(judge)
     return keys
 
 

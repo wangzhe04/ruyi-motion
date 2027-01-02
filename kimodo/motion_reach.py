@@ -287,10 +287,15 @@ def propose(args, sk):
     return Trunk(args, sk).propose() if wanted(args) else None
 
 
-def errors(keys):
-    """What an animator would call an error, and every place that a hand or foot misses."""
-    return (keys.get("interaction", {}).get("counts", {}).get("error", 0),
-            sum(row["maxShortfallMetres"] > TARGET for row in keys["reach"])+sum(not row["passed"] for name in ("targets", "contacts") for row in keys[name]))
+def missed(keys):
+    """Every place that a hand or foot misses."""
+    return sum(row["maxShortfallMetres"] > TARGET for row in keys["reach"])+sum(not row["passed"] for name in ("targets", "contacts") for row in keys[name])
+
+
+def errors(take):
+    """What an animator would call an error."""
+    take.judge()
+    return take.keys.get("interaction", {}).get("counts", {}).get("error", 0)
 
 
 def sunk(before, after, args, sk):
@@ -300,9 +305,11 @@ def sunk(before, after, args, sk):
 
 
 def helped(before, after):
-    """Whether the take with the other trunk is the better one: fewer places are missed, and no error comes for it. Or a request would change for a matter of taste."""
-    (wrong, missed), (now, still) = errors(before), errors(after)
-    return still < missed and now <= wrong and after["passed"] >= before["passed"]
+    """Whether the take with the other trunk is the better one: fewer places are missed, and no error comes for it. Or a request would change for a matter of taste.
+    To judge a take is as long as to solve it, so the first one is only judged where the second has an error."""
+    if missed(after.keys) >= missed(before.keys) or after.keys["passed"] < before.keys["passed"]:
+        return False
+    return not (now := errors(after)) or now <= errors(before)
 
 
 def note(rows, hands):
