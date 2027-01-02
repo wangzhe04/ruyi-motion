@@ -2900,6 +2900,10 @@ class Solver:
                 if len(span) > 1:
                     self.stepped[span] = np.maximum(self.stepped[span], depth*ease(np.abs(span-far)/abs(near-far)))
         if self.based:
+            if any("standing" in row for row in self.args["poses"]):
+                # An edit pulls nothing down. Only the legs of its upright stands may get as straight as those of a take, or the feet come off by 3 mm.
+                stands = np.interp(np.arange(self.n), [row["frame"] for row in self.args["poses"]], [float("standing" in row) for row in self.args["poses"]])
+                self.soft = {side: straight(0., stands)[1] for side in SIDES}
             return
         # The steps have already taken their part of what a body may give up.
         needed, room = np.zeros(self.n), MAX_DROP-self.stepped
@@ -2907,8 +2911,7 @@ class Solver:
             # What the height of who stands upright has added goes first. Only poses that say how high the pelvis is count: a step between two of them says nothing of it.
             high = [row for row in self.args["poses"] if "lifted" in row or "position" in row.get("pelvis", {})]
             room = np.maximum(0., room+np.interp(np.arange(self.n), [row["frame"] for row in high], [row.get("lifted", 0.) for row in high]))
-        across = self.r[:, 0, [0, 2], 0]/np.maximum(np.linalg.norm(self.r[:, 0, [0, 2], 0], axis=1), 1e-9)[:, None]
-        apart = ease(((plans["left"][0]-plans["right"][0])[:, [0, 2]]*across).sum(axis=1)/APART) if motion_rules.rule() >= 64 else 1.
+        apart = ease(((plans["left"][0]-plans["right"][0])[:, [0, 2]]*self.r[:, 0, [0, 2], 0]).sum(axis=1)/APART) if motion_rules.rule() >= 64 else 1.
         for side, (point, turned, _, _, pitch) in plans.items():
             hip, knee, ankle = SIDES[side]["leg"]
             target = point.copy()

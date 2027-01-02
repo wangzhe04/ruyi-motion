@@ -104,21 +104,36 @@ def validate(args, suffix):
     for i, view in enumerate(args.get("views", ())):
         if isinstance(view, dict) and "position" in view and ("target" not in view or {"yawDegrees", "pitchDegrees", "widthMetres"} & view.keys()):
             raise ValueError(f"views[{i}] with a position needs a target, and angleDegrees instead of yawDegrees, pitchDegrees and widthMetres")
-    number = args.get("keyMoments", len(args.get("frames", range(DEFAULT))))
-    count = len(args.get("views", ()))*number
-    if count > MAX_CELLS:
-        raise ValueError(f"{len(args['views'])} views of {number} frames are {count} pictures, at most {MAX_CELLS} fit. "
-                         "Take fewer frames, or ask twice.")
+    fit(args)
+
+
+def fit(args, notes=None):
+    views = len(args.get("views", ()))
+    limit = min(MAX_FRAMES, MAX_CELLS//max(1, views))
+    if "frames" in args:
+        frames = sorted(set(args["frames"]))
+        if len(frames) <= limit:
+            return
+        args["frames"] = [frames[round(i*(len(frames)-1)/(limit-1))] for i in range(limit)]
+    elif args.get("keyMoments", 0) > limit:
+        args["keyMoments"] = limit
+    else:
+        return
+    if notes is not None:
+        notes.append(f"Kept {limit} evenly spaced frames for {views} views to fit {MAX_CELLS} pictures."
+                     if views and limit < MAX_FRAMES else f"Kept {limit} evenly spaced frames for the sheet.")
 
 
 DEFAULT = 6                                    # frames of a sheet of views when none are named
 
 
-def check_frames(args, count):
+def check_frames(args, count, notes=None):
     """Frames of still pictures count in the whole clip."""
     if count is None or "frames" not in args:
         return
     for frame in args["frames"]:
-        if not 0 <= frame < count:
+        if frame < 0 or count < 1:
             raise ValueError(f"Frame {frame} is not in the clip. Choose frames 0 to {count-1}.")
-    args["frames"] = sorted(set(args["frames"]))
+        if frame >= count and notes is not None:
+            notes.append(f"Used last frame {count-1} for frame {frame}.")
+    args["frames"] = sorted({min(frame, count-1) for frame in args["frames"]})

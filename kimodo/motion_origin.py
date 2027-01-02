@@ -106,3 +106,16 @@ def of(name):
         return None
     folder = HOME.joinpath(*parts[:-1])
     return Origin(HOME/"jobs"/parts[1], folder, name)
+
+
+def loop_mode(name):
+    """travel or inPlace for a take that motion_loop closed, also with performances on it. None for every other take: nobody meant it to repeat."""
+    for _ in range(8):
+        origin = of(name)
+        if not origin or origin.operation not in ("motion_loop", "motion_perform"):
+            return None
+        asked = origin.request.get("args", {})                 # Of a scene, origin.args has one performer only.
+        if origin.operation == "motion_loop":
+            return asked.get("loopMode")
+        name = asked.get("source")
+    return None

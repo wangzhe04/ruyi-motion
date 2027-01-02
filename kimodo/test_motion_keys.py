@@ -731,8 +731,11 @@ class GeometryTests(KeyTests):
         result, data, tracks = self.author(**args)
         keys = result["keys"]
         self.assertTrue(keys["passed"], keys["warnings"])
+        self.assertIn("1.9 m straight ahead", " ".join(result["measured"]))
+        self.assertIn("left", " ".join(result["measured"]))
+        self.assertIn("right", " ".join(result["measured"]))
         self.assertEqual((keys["clearance"], [row["frame"] for row in keys["body"]]), ([], [0, 75]))
-        self.assertIn("pelvis 1.00", keys["body"][1]["body"])
+        self.assertIn(f"pelvis {data['root_positions'][75, 1]:.2f} high", keys["body"][1]["body"])
         self.assertGreaterEqual(len(keys["steps"]), 3)
         self.assertEqual([row["name"] for row in keys["poses"]], ["start", "there"])
         self.assertEqual(keys["pins"][0]["frames"], [0, 75])
@@ -2406,7 +2409,10 @@ class ContractTests(KeyTests):
 
     def test_a_palm_lies_the_way_it_is_told(self):
         """A direction for the palm, in the scene or on a thing that turns. Arm and wrist follow."""
-        self.refuse("a palm direction or wrist degrees, not both", poses=[dict(frame=0), dict(frame=9, leftHand=dict(position=[.2, 1, .4], palm=[0, 0, 1], wristDegrees=10))])
+        with patch.object(plugin, "submit", return_value=dict(state="running")) as submit:
+            receipt = plugin.call("motion_keyframe", dict(poses=[dict(frame=0), dict(frame=9, leftHand=dict(position=[.2, 1, .4], palm=[0, 0, 1], wristDegrees=10))]))
+            self.assertIn("wristDegrees", str(receipt["readAs"]))
+            self.assertNotIn("wristDegrees", submit.call_args.args[1]["poses"][1]["leftHand"])
         self.refuse("palm must not be zero", poses=[dict(frame=0), dict(frame=9, leftHand=dict(position=[.2, 1, .4], palm=[0, 0, 0]))])
         door = dict(name="door", origin=[.7, 0, .42], keys=[dict(frame=0, degrees=0), dict(frame=20, degrees=0), dict(frame=40, degrees=15)])
         for hand, x in (("leftHand", .12), ("rightHand", -.12)):

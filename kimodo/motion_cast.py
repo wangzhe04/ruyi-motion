@@ -54,7 +54,7 @@ def _own():
 
 
 # What a tool list shows. The poses are written out once, in motion_keyframe. Requests are checked against FULL.
-_POSES = dict(type="array", minItems=1, maxItems=keys.MAX_POSES, items=dict(type="object"), description="As in motion_keyframe except by. "
+_POSES = dict(type="array", minItems=1, maxItems=keys.MAX_POSES, items=dict(type="object"), description="As in motion_keyframe except by and way. Give pelvis, spine and feet explicitly. "
               "Hand or foot space can be b.left-shoulder or scene. lookAt accepts b.head (between eyes) or cup. "
               "For a carry use pelvis space b.chest and foot space pelvis.")
 _PERFORMER = dict(
@@ -67,7 +67,7 @@ _PERFORMER = dict(
     degrees=dict(type="string", enum=list(keys.DEGREES), description="With source, angles work as in motion_keyframe base.degrees."),
     sourceStart=_number(0, 9599, "integer"), sourceEnd=_number(3, 9600, "integer"),
     contacts=dict(type="array", items=dict(type="object"), maxItems=24, description="As in motion_keyframe. object may be a place on a partner."),
-    **{name: dict({} if name == "face" else dict(type="boolean" if name == "surface" else "number" if name == "characterScale" else "array" if name in ("ballistic", "offsets", "chains") else "object"),
+    **{name: dict(type=["boolean", "object"] if name == "face" else keys.PROPERTIES[name]["type"],
                   description="As in motion_keyframe.") for name in _OWN if name != "contacts"})
 STRENGTH = _number(.05, 1, description="0.2 is a nudge, 0.5 a solid hit, 1 throws the body off its feet's place.")
 STEP = dict(anyOf=[dict(type="boolean"), _number(0, 1.5)], description="Balance step. Default true: from a strength of about 0.4 the feet catch the body. false keeps them "
@@ -147,7 +147,7 @@ def busy(args, name):
             for part, row in rows if isinstance(part, str) and part.partition(".")[0] == name and part.endswith("-hand")]
 
 
-def prepared(args):
+def prepared(args, notes=None):
     """Every performer with what motion_keyframe writes out for one: beats and words as frames, places of kits as numbers, gestures, and the life of a new clip."""
     pinned = args.get("expectedSources")
 
@@ -174,8 +174,19 @@ def prepared(args):
         if "degrees" in asked.get("base", {}):
             result["degrees"] = asked["base"]["degrees"]
         return result
-    people = {name: written(keys.timed, name, spec) for name, spec in args["performers"].items()}
+    people, faults = {}, []
+    for name, spec in args["performers"].items():
+        try:
+            people[name] = written(keys.timed, name, spec)
+        except ValueError as exc:
+            faults.append(str(exc))
+    if faults:
+        raise ValueError("\n".join(faults))
     args = motion_cast_kit.expand(dict(args, performers=people))
+    if notes is not None and args.get("touches"):
+        args = deepcopy(args)
+        _touches(args, args.get("frames"), [item["name"] for item in args.get("objects", ())],
+                 lambda ok, message: None, notes)
     people = {name: written(keys.acted, name, spec) for name, spec in args["performers"].items()}
     return dict(args, performers=people, **({"expectedSources": pinned} if pinned is not None else {}))
 
@@ -271,8 +282,68 @@ def longer(error):
     return f". {LONGER}" if beyond else ""
 
 
+def other_faults(args, errors):
+    """Check independent fields of a refused scene. Never submit this partial copy."""
+    from jsonschema import Draft202012Validator
+    from plugin import typed_arguments
+    if not isinstance(args, dict) or not isinstance(args.get("performers"), dict):
+        return []
+    partial = deepcopy({k: v for k, v in args.items() if k in FULL["properties"]})
+    for error in errors:
+        path = list(error.absolute_path)
+        owner = partial
+        for key in path[:-1]:
+            if isinstance(owner, dict):
+                owner = owner.get(key)
+            elif isinstance(owner, list) and isinstance(key, int):
+                owner = owner[key]
+            else:
+                owner = None
+        if error.validator == "additionalProperties":
+            target = owner
+            if path and isinstance(owner, dict):
+                target = owner.get(path[-1])
+            elif path and isinstance(owner, list):
+                target = owner[path[-1]]
+            if isinstance(target, dict):
+                for key in target.keys()-error.schema.get("properties", {}).keys():
+                    target.pop(key)
+        elif path and isinstance(owner, dict):
+            owner.pop(path[-1], None)
+    if not Draft202012Validator(FULL).is_valid(partial):
+        return []
+    # What was taken out is missing now. A sentence about what leans on it would send the caller the wrong way.
+    gone = []
+    for error in errors:
+        path = list(error.absolute_path)
+        if error.validator == "additionalProperties" or not path:
+            continue
+        if len(path) < 3 and path[0] in ("performers", "objects"):
+            return []
+        gone += ["touches["] if path[0] == "objects" else ["begins in the same place"] if path[0] == "performers" else []
+        if path[1:]:
+            gone.append("".join(f"[{key}]" if isinstance(key, int) else "."*bool(i)+str(key) for i, key in enumerate(path[:-1])))
+    try:
+        validate(prepared(typed_arguments(partial, FULL), []))
+    except ValueError as exc:
+        return [line for line in str(exc).splitlines() if not any(place in line for place in gone)]
+    return []
+
+
 def validate(args):
-    """Refuse contradictions before a job exists."""
+    """Collect independent contradictions before a job exists."""
+    faults = []
+
+    def _require(ok, message):
+        if not ok:
+            faults.extend(message.splitlines())
+
+    def check(function, *values, **options):
+        try:
+            function(*values, **options)
+        except ValueError as exc:
+            _require(False, str(exc))
+
     people = args["performers"]
     things = [row["name"] for row in args.get("objects", ())]
     ends = [pose["frame"]+1 for spec in people.values() for pose in spec.get("poses", ())]
@@ -285,20 +356,24 @@ def validate(args):
         _require("source" not in spec or npz(spec["source"]), f"{where}.source must be a motion.npz.")
         _require(spec.get("sourceStart", 0) < spec.get("sourceEnd", 9600), f"{where}.sourceEnd must be after sourceStart.")
         _require("source" not in spec or "ballistic" not in spec, f"{where}.ballistic belongs to poses without a source.")
+        unresolved = False
         for i, pose in enumerate(spec.get("poses", ())):
             named = [key for key in (*keys.LIMBS, "pelvis") if {"anchor", "offset", "hover"} & pose.get(key, {}).keys() or any(isinstance(v, str) for v in pose.get(key, {}).get("position", ()))]
+            unresolved |= bool(named)
             _require(not named, f"{where}.poses[{i}].{', '.join(named)} names a place of a kit. Add kits to the scene, for example [{{\"preset\": \"sedan\", \"sides\": \"both\"}}], and write kit for this performer.")
         for text, place in _places(args, name, spec):
             if "." in text:
-                split(text, args, place, own=name)
+                check(split, text, args, place, own=name)
             elif place.endswith((".lookAt", ".pelvis.space")):
                 known = [*things, *(() if place.endswith("space") else ())]
                 _require(text in known, f"{place} is {text!r}. Name a place on a partner (b.head) or a thing ({', '.join(things) or 'none'}).")
-        _alone(args, name, spec, frames)
+        if not unresolved:
+            check(_alone, args, name, spec, frames, _require)
     _require(max(ends, default=0) <= MAX_FRAMES, f"A scene has at most {MAX_FRAMES} frames, the last pose is at {max(ends, default=0)-1}. {LONGER}")
-    _starts(people)
-    _things(args, frames)
-    _touches(args, frames, things)
+    _starts({name: spec for name, spec in people.items() if "source" in spec or spec.get("poses")
+             and not any(isinstance(x, str) for x in spec["poses"][0].get("pelvis", {}).get("position", ()))}, _require)
+    _things(args, frames, _require)
+    _touches(args, frames, things, _require)
     for i, row in enumerate(args.get("reactions", ())):
         where = f"reactions[{i}]"
         _require(row["performer"] in people, f"{where}.performer is {row['performer']!r}. Performers: {', '.join(people)}.")
@@ -307,17 +382,20 @@ def validate(args):
         _require("direction" not in row or math.hypot(*row["direction"]) > 1e-6, f"{where}.direction must not be zero.")
         _require(frames is None or row["frame"] < frames, f"{where}.frame is {row['frame']}, but the scene has {frames} frames.")
         if "by" in row:
-            split(row["by"], args, where+".by", own=row["performer"])
+            check(split, row["by"], args, where+".by", own=row["performer"])
+    if faults:
+        raise ValueError("\n".join(dict.fromkeys(faults)))
 
 
-def _starts(people):
+def _starts(people, _require):
     """Two bodies cannot begin in one place, which is what happens when nobody writes where they stand."""
     known = {}
     for name, spec in people.items():
         if "source" in spec:
             here = (spec["source"], spec.get("sourceStart", 0), spec.get("startFrame", 0), str(spec.get("place", {})))
         else:
-            first = placed({k: spec[k] for k in ("place", "poses") if k in spec})["poses"][0].get("pelvis", {})
+            first = {k: spec["poses"][0][k] for k in ("frame", "pelvis") if k in spec["poses"][0]}
+            first = placed(dict({k: spec[k] for k in ("place",) if k in spec}, poses=[first]))["poses"][0].get("pelvis", {})
             if "space" in first:
                 continue
             here = first.get("position", [0., 1., 0.])
@@ -327,7 +405,7 @@ def _starts(people):
         known[name] = here
 
 
-def _alone(args, name, spec, frames):
+def _alone(args, name, spec, frames, _require):
     """Everything that motion_keyframe checks, with stand-ins for what belongs to others."""
     if "poses" not in spec:
         return
@@ -355,17 +433,18 @@ def _alone(args, name, spec, frames):
         # A finished take decides how long the scene is, and only the worker reads it.
         keys.validate(request, frames if frames or "source" in spec else 9600)
     except ValueError as exc:
-        raise ValueError(_own_path(str(exc), name)) from None
+        for line in str(exc).splitlines():
+            _require(False, _own_path(line, name))
 
 
-def _things(args, frames):
+def _things(args, frames, _require):
     """The rows of the scene itself: whose hands hold what, and when."""
     names = [row["name"] for row in args.get("objects", ())]
     for i, row in enumerate(args.get("objects", ())):
         where = f"objects[{i}]"
         _require(row["name"] not in (*keys.SPACES, "scene") and names.count(row["name"]) == 1, f"{where}.name {row['name']!r} is reserved or used twice.")
         _require(math.hypot(*row.get("axis", (0, 1, 0))) > 1e-6, f"{where}.axis must not be zero.")
-        keys._ordered(row.get("keys", ()), f"{where}.keys", frames)
+        keys._ordered(row.get("keys", ()), f"{where}.keys", frames, _require=_require)
         for j, key in enumerate(row.get("keys", ())):
             _require("degrees" in key or "position" in key, f"{where}.keys[{j}] needs degrees or position.")
         for j, hold in enumerate(row.get("held", ())):
@@ -373,30 +452,49 @@ def _things(args, frames):
             for part in parts:
                 if len(parts) == 2 and part.endswith(".shoulders") and part[:-10] in args["performers"]:
                     continue
-                _, place = split(part, args, f"{where}.held[{j}].joint")
+                try:
+                    _, place = split(part, args, f"{where}.held[{j}].joint")
+                except ValueError as exc:
+                    _require(False, str(exc))
+                    continue
                 _require(place in keys.HOLDERS, f"{where}.held[{j}].joint is {hold['joint']!r}. A thing is held by left-hand, right-hand, chest or pelvis, or by two people with a.shoulders+b.shoulders.")
             _require(len(parts) == 1 or len(parts) == 2 and parts[0].partition(".")[0] != parts[1].partition(".")[0] and not {"snap", "hangs", "leanDegrees"} & hold.keys(),
                      f"{where}.held[{j}].joint {hold['joint']!r}: a thing between two performers names one part of each, a.shoulders+b.shoulders, without snap, hangs or leanDegrees.")
-        keys._grip(dict(poses=[]), i, row, frames)
+        keys._grip(dict(poses=[]), i, row, frames, _require=_require)
     import motion_readback
-    motion_readback.validate(args.get("obstacles", ()), names)
+    try:
+        motion_readback.validate(args.get("obstacles", ()), names)
+    except ValueError as exc:
+        _require(False, str(exc))
 
 
-def _touches(args, frames, things):
+def _touches(args, frames, things, _require, notes=None):
     busy = {}
     for i, row in enumerate(args.get("touches", ())):
         where, kind = f"touches[{i}]", kind_of(row)
-        who, hand = split(row["who"], args, where+".who")
+        def read_part(key, own=None):
+            try:
+                return split(row[key], args, where+"."+key, own=own)
+            except ValueError as exc:
+                _require(False, str(exc))
+                return None, ""
+
+        who, hand = read_part("who")
+        unknown = who is None
         if kind == "take":
-            _take(row, args, where, things, frames)
-            busy.setdefault((who, hand), []).append((row["startFrame"], row["endFrame"], i))
+            _take(row, args, where, things, frames, _require, notes)
+            if who is not None:
+                busy.setdefault((who, hand), []).append((row["startFrame"], row["endFrame"], i))
             continue
         _require("." in row["on"] or row["on"] not in things, f"{where} is on {row['on']!r}, a thing. A hand takes it from a partner with as: take. To lay a hand on it write space {row['on']!r} in a pose.")
-        on, place = split(row["on"], args, where+".on", own=who)
+        on, place = read_part("on", who)
+        unknown = unknown or on is None
         a, b = row["startFrame"], row["endFrame"]
-        _require(hand.endswith(("-hand", "-foot")), f"{where}.who is {row['who']!r}. A hand or a foot goes to the partner, e.g. {who}.right-hand.")
+        _require(unknown or hand.endswith(("-hand", "-foot")), f"{where}.who is {row['who']!r}. A hand or a foot goes to the partner, e.g. {who}.right-hand.")
         _require(b >= a+2, f"{where} needs endFrame at least 2 after startFrame, got {a} to {b}." + (" A blow stays on for about 3 frames." if kind == "strike" else ""))
         _require(frames is None or b <= frames, f"{where}.endFrame is {b}, the largest allowed value is {frames}.")
+        if unknown:
+            continue                                            # The rest depends on who touches what.
         if KINDS[kind] == "hands":
             _require(place.endswith("hand") and hand.endswith("hand"), f"{where} is a {kind}, which two hands do. on is {row['on']!r}.")
             _require(kind != "shake" or hand == place, f"{where} is a shake between a {hand} and a {place}. People shake the same hand. For hand in hand write as: hold.")
@@ -417,35 +515,48 @@ def _touches(args, frames, things):
             for c, d, other in busy.get(side, ()):
                 _require(a >= d or c >= b, f"{where} and touches[{other}] both place {'.'.join(side)} between frames {max(a, c)} and {min(b, d)}.")
             busy.setdefault(side, []).append((a, b, i))
-            _free(args, side, (a, b), where)
+            _free(args, side, (a, b), where, _require, notes)
 
 
-def _take(row, args, where, things, frames):
+def _take(row, args, where, things, frames, _require, notes):
     """A thing goes from the hand of one performer into that of another."""
     _require(row["on"] in things, f"{where}.on is {row['on']!r}. Things: {', '.join(things) or 'none'}. A place on a partner is written b.left-shoulder.")
+    if row["on"] not in things:
+        return
     _require(row["who"].endswith("-hand"), f"{where}.who is {row['who']!r}. A hand takes a thing.")
     extra = sorted({"meetAt", "pumps", "tip", "reaction", "offset"} & row.keys())
-    _require(not extra, f"{where}.{(extra or [''])[0]} does not belong to as: take.")
+    for field in extra:
+        _require(False, f"{where}.{field} does not belong to as: take.")
     a, b = row["startFrame"], row["endFrame"]
     _require(b >= a+4, f"{where} needs endFrame at least 4 after startFrame, got {a} to {b}. Two hands share a thing for 8 to 20 frames.")
     _require(frames is None or b <= frames, f"{where}.endFrame is {b}, the largest allowed value is {frames}.")
     old, new = giver(row, args)
     _require(old, f"{where}: nobody else holds {row['on']!r} at frame {a}. Give the object a hold of the giver in held that covers it, or put the hand on it with space {row['on']!r} in a pose.")
     _require(new, f"{where}: {row['who']} is on {row['on']!r} but never holds it. Add {{joint: {row['who']}, startFrame: {(a+b)//2}, endFrame: ...}} to its held, and end the hold of {old['joint'] if old else 'the giver'} at {(a+b)//2}.")
+    if not old or not new:
+        return
     _require(old["joint"].endswith("-hand"), f"{where}: {row['on']!r} is held by {old['joint']}. as: take is for a thing that a hand gives. Put the hand on it with space {row['on']!r} in a pose.")
     _require(old["endFrame"] == new["startFrame"], f"{where}: the hold of {old['joint']} ends at {old['endFrame']} and that of {row['who']} begins at {new['startFrame']}. Write the same frame.")
-    who, hand = row["who"].split(".")
-    _free(args, (who, hand), (a, new["startFrame"]), where)
-    giver_name, giver_hand = old["joint"].split(".")
-    _free(args, (giver_name, giver_hand), (new["startFrame"], b), where)
+    who, _, hand = row["who"].partition(".")
+    _free(args, (who, hand), (a, new["startFrame"]), where, _require, notes)
+    giver_name, _, giver_hand = old["joint"].partition(".")
+    _free(args, (giver_name, giver_hand), (new["startFrame"], b), where, _require, notes)
 
 
-def _free(args, side, span, where):
+def _free(args, side, span, where, _require, notes):
     """The engine places this hand here, so nothing else in the request may."""
     (name, limb), (a, b) = side, span
+    if name not in args["performers"] or limb not in keys.LIMBS.values():
+        return
     spec, key = args["performers"][name], limb.split("-")[0]+limb.split("-")[1].capitalize()
     for i, pose in enumerate(spec.get("poses", ())):
         if a <= pose["frame"] < b:
+            if notes is not None and key.endswith("Hand") and "position" in pose.get(key, {}):
+                hand = pose.pop(key)
+                if "fingers" in hand:
+                    pose[key] = dict(fingers=hand["fingers"])
+                removed = ", ".join(sorted(hand.keys()-{"fingers"}))
+                notes.append(f"Used {where} at frame {pose['frame']} and left out {removed} for performers.{name}.poses[{i}].{key}.")
             _require("position" not in pose.get(key, {}) and "relax" not in pose.get(key, {}), f"performers.{name}.poses[{i}].{key} has a place at frame {pose['frame']}, but {where} puts that hand "
                      f"on the partner in frames {a} to {b-1}. Leave position out there, fingers may stay, or move the pose out of that window.")
     for i, row in enumerate(spec.get("contacts", ())):

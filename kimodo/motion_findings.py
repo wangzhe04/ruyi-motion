@@ -49,7 +49,7 @@ METRIC_UNITS = dict(peakAngularSpeedDegrees="degrees/s", maxRootAcceleration="m/
 UNITS = dict(Metres="m", Degrees="degrees", Fraction="fraction", MetresPerSecond="m/s", DegreesPerSecond="degrees/s", PerSecond="1/s")
 BOUNDS = dict(minDegrees="degrees", maxDegrees="degrees", maxSpeedDegreesPerSecond="degrees/s", maxChangeDegreesPerFrame="deg/frame")
 # Fields that only describe: names, numbers without a limit, places of files. The usual words of a fault are looked for in them all the same (sweep).
-PLAIN = frozenset("""cameIn credits accents activity along angles artifacts asset assetSha256 alias ballistic base baseEdit bracedSteps panelReach passageFit seatFit lapFit sceneNotes batch batchSize beats beatsPerBar bitrate blendFrames blendReadback body boundaryKeys bpm briefId
+PLAIN = frozenset("""readAs mode rotationGapDegrees sidewaysDriftMetres measured written loopCheck softDepths cameIn credits accents activity along angles artifacts asset assetSha256 alias ballistic base baseEdit bracedSteps panelReach passageFit seatFit lapFit sceneNotes batch batchSize beats beatsPerBar bitrate blendFrames blendReadback body boundaryKeys bpm briefId
     category chains changes characterScale characters clips confidence contactSource cosine count counts created cycleClosure description detours device directory downbeats draft eased edited
     eligible eligibleCount engine even eyeContact face facing fewerPins fidelity file files film flights footLock format fps frame frameAligned frames glb groundMetres hands handsKnown
     held hits id index inputs issueCount joint joints kept kit leans limits lookCount looks loop manifest margins mesh meta metrics minFootHeightMetres minutesEstimated model name nativeFeet next
@@ -979,7 +979,7 @@ def scene(result, link, left):
 # The list -----------------------------------------------------------------------------------------------------------------------------------
 
 # Fields of a result that the readers above take.
-READ = frozenset(("keys", "interaction", "issues", "candidates", "takes", "notMade", "look", "notFitted", "notesNotUsed", "notesNoLongerGiven", "performers", "touches", "between", "warnings",
+READ = frozenset(("idleHands", "keys", "interaction", "issues", "candidates", "takes", "notMade", "look", "notFitted", "notesNotUsed", "notesNoLongerGiven", "performers", "touches", "between", "warnings",
                   "problems", "scene", "space", "biomechanics", "craft", "timeMap", "intent", "targets", "status", "passed", "quality", "reviewUnavailable", "recommendedIndex",
                   "timeMapSuggestion", "footSlide", "upright"))
 
@@ -1009,6 +1009,58 @@ def foot_slide(one, left, found):
                 value=one["metres"], unit="m", frames=one["framesExclusive"], part=one.get("part"), fix=one["note"])]
 
 
+def idle_hands(points, sk, args, keys, stage=None):
+    """Highest free elbow per side on the delivered motion, in world metres."""
+    import numpy as np
+    notes = []
+    names = list(sk.bone_order_names)
+    for side in ("left", "right"):
+        joint = side+"-hand"
+        shoulder, elbow, wrist = (points[:, names.index(side.title()+bone), 1] for bone in ("Arm", "ForeArm", "Hand"))
+        height = elbow-shoulder
+        free = (height > .08) & (wrist < elbow)
+        if not free.any():
+            continue
+        windows = [*args.get("contacts", ()), *keys.get("contacts", ()), *args.get("busy", ()),
+                   *keys.get("surfaceChecks", {}).get("checks", ())]
+        for obj in args.get("objects", ()):
+            windows.extend(obj.get("held", ()))
+        for group in ("touches", "bodyTouches"):
+            windows.extend(keys.get("task", {}).get("checks", {}).get(group, ()))
+        for item in windows:
+            if joint in (item.get("part"), item.get("joint")):
+                free[item.get("startFrame", 0):item.get("endFrame", len(free))] = False
+        poses = args.get("poses", [])
+        for pose, following in zip(poses, [*poses[1:], dict(frame=len(free))]):
+            if any(place.partition("@")[0] == joint for place in pose.get("support", ())):
+                free[pose["frame"]:following["frame"]] = False
+        if stage is not None and free.any():
+            from motion_readback import exclude_touches
+            exclude_touches(stage, joint, free)
+        if free.any():
+            frame = int(np.argmax(np.where(free, height, -np.inf)))
+            cm = float(height[frame])*100
+            notes.append(row("idle_elbow", "pose", "note",
+                             f"At frame {frame} the {side} elbow is {cm:.1f} cm above the shoulder.",
+                             fix=f'If this hand has nothing to do, write "{side}Hand": {{"relax": true}} to let it hang.',
+                             part=side+"-elbow", frame=frame, value=round(cm, 2), limit=8, unit="cm"))
+    return notes
+
+
+def finished(report, args, stage, keys):
+    """Advisory observations only. Keep these out of the checks of a saved take."""
+    from motion_readback import clearance
+    if notes := idle_hands(stage.xyz, stage.sk, args, keys, stage):
+        report["idleHands"] = notes
+    soft = [item for item in args.get("obstacles", ()) if item.get("soft") and not item.get("ghost")]
+    if soft:
+        fists = [(name, joint.split("-")[0], a, b) for name, joint, a, b, _ in stage.holds() if joint.endswith("-hand")]
+        _, depths = clearance(stage.tracks, stage.sk, soft, stage.poses, stage.moving, homes=stage.homes,
+                              fists=fists, scale=stage.size, ground=stage.ground, report_soft=True)
+        if depths:
+            report["softDepths"] = depths
+
+
 def everything(status, left):
     link, result, found = status["rlink"], status["result"], []
     operation = link.get("operation")
@@ -1020,6 +1072,8 @@ def everything(status, left):
         except ODD:
             left.out(name)
     section("checks", lambda: checks(link, result, left))
+    if "idleHands" in result:
+        section("idleHands", lambda: result["idleHands"])
     if "keys" in result:
         section("keys", lambda: poses(result["keys"], left, edited=bool(result.get("clips")), number=rules(status)))
     if "interaction" in result:

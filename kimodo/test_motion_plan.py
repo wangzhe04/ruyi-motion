@@ -40,7 +40,7 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(json.dumps(rows), before)
         with self.assertRaisesRegex(ValueError, r"poses\[0\].support \(frame 0\).*poses\[2\].support \(frame 42\).*pelvis@seat"):
             plan([dict(frame=0), rows[1], dict(frame=42)])
-        with self.assertRaisesRegex(ValueError, "and 12 more"):
+        with self.assertRaisesRegex(ValueError, r"poses\[19\].support"):
             plan([dict(frame=i) for i in range(20)])
         self.assertEqual(plan([dict(frame=0, way="auto"), dict(frame=17)])["poses"][1], dict(frame=17))
 
@@ -168,7 +168,7 @@ class PlanTest(unittest.TestCase):
                 ("hop", [at(0, "a", 1., move="jump"), at(7, "b", 1., .2), at(30, "c", 1., .2)], {}),
                 ("vault", [at(0, "a", 1., support=[*GROUND, "left-hand@wall"], move="jump"), at(20, "b", 1., .8)], {}),
                 ("mantle", [at(0, "a", 1., move="jump"), at(12, "b", 1.3, .2, ["left-hand@ledge", "right-hand@ledge"])], {}),
-                ("base", bare, dict(ballistic=air, base=dict(source="jobs/a/motion.npz")))):
+                ("base", bare, dict(ballistic=air, base=dict(source="inbox/a.npz")))):
             with self.subTest(name):
                 self.assertEqual(hint(*rows, **more), "")
         for recipe in motion_recipes.recipes():
@@ -352,7 +352,7 @@ class PlanTest(unittest.TestCase):
         self.assertTrue(changes())
         self.assertEqual(changes(ballistic=[dict(startFrame=5, endFrame=10)]), [])
         # Nobody reads the base here, so it may well walk by itself.
-        gap = next(g for g in plan(rows, base=dict(source="jobs/a/motion.npz"))["gaps"] if g["kind"] == "long_travel")
+        gap = next(g for g in plan(rows, base=dict(source="inbox/a.npz"))["gaps"] if g["kind"] == "long_travel")
         self.assertFalse(gap["must"])
         self.assertIn("by itself", gap["do"])
         # What another tool has to refuse does not stop the planner.
@@ -446,7 +446,8 @@ class PlanTest(unittest.TestCase):
         self.assertTrue(plan(CAR, characterScale=1.1, objects=[], obstacles=[])["ready"])
 
     def test_malformed_kits_name_the_field_before_resolving_places(self):
-        for kits, field in (('[{"preset":"chair"}]', "kits"), (["chair"], "kits[0]"),
+        self.assertIn("kits", str(plan(CAR, kits='[{"preset":"chair"}]')["readAs"]))
+        for kits, field in ((["chair"], "kits[0]"),
                             ([{}], "preset"), ([{"preset": "unknown"}], "preset")):
             with self.subTest(kits=kits):
                 with self.assertRaises(ValueError) as problem:

@@ -17,6 +17,8 @@ SAID_IN = """compose compose_objects motion_asset motion_asset_blender motion_as
     motion_child motion_corner motion_drive motion_flight motion_hits motion_keys motion_keys_solve motion_on_clip motion_perform motion_picture motion_quality motion_readback motion_reminders motion_seat_approach motion_steps motion_timeline""".split()
 # Modules with lists of these names, too, and why none of their sentences needs a code of the table.
 NOT_SAID = dict(
+    motion_inputs="admission receipts", plugin="admission receipts", motion_versions="what a version changed", motion_cast="touch receipts", motion_views="picture receipts",
+    motion_cast_picture="frame receipts", motion_findings="structured rows",
     engine="hands on what motion_quality says", motion_asset_ue="hands on what motion_child says", motion_editor="hands on what motion_child says", motion_phases="hands on what motion_craft says",
     motion_glb="writes the notes of the file, which are no warnings", motion_take="writes the notes of view.json", motion_view="writes the notes of view.json", motion_craft="its notes have a kind",
     motion_interaction="its findings have a kind", motion_follow="its places have a kind", motion_follow_room="its camera warnings become look rows with a kind",
@@ -454,7 +456,73 @@ SAMPLES = [
 ]
 
 
+# Admission lists these alongside other faults. They never appear in a take's warnings.
+REFUSALS = ("obstacles[1].name 'desk' is used twice", "obstacles[2].object 'cup' is not in objects")
+
+
 class Sentences(unittest.TestCase):
+    def test_agent_answers_have_examples(self):
+        # These describe input or measurements. They are not warnings with a finding code.
+        import motion_inputs
+        import motion_summary as summary
+        examples = (
+            "Give at least 6 hex digits of a job ID.",
+            "Ambiguous job ID. Give more digits.",
+            "No job has this ID. Nothing was submitted under it. Closest jobs: 012345, 123456",
+            "expectedSources.jobs/012345/motion.npz: duplicate source after expanding job IDs.",
+            "Read objects, obstacles from text as JSON.",
+            "Used palm and left out wristDegrees in poses[0].leftHand.",
+            "Used lookAt and left out yaw and pitch in performers.b.poses[7].head. Roll stays.",
+            "way is not for scenes. Write pelvis.position, spine.leanDegrees and foot positions instead of performers.d.poses[4].way.",
+            "Read clips[0].repeat 1 as playing once.",
+            "Left out clips[0].blendFrames because the first clip has no incoming transition.",
+            "In place. Ends differ by 0.0 cm and 0.0 degrees. Sideways drift of planted feet is 4.1 cm.",
+            "Does not loop. In place. Choose matching start and end poses with motion_loop.",
+            "Loop unverified. In place. Choose a window with planted feet.",
+            "Does not loop cleanly. In place. Choose a straighter stride with less sideways drift.",
+            "The body sinks 3.2 cm into the stool because you wrote soft.",
+            "The loop closes, but another check failed. In place.",
+            "The loop closes (FINAL 0123456789abcdef0123456789abcdef). In place. Not checked: whether this is what was asked.",
+            "The body is sound: reach, feet, balance, nothing gone through (FINAL 0123456789abcdef0123456789abcdef). Not checked: whether this is what was asked. "
+            "Compare the lines below with the request, then hand it in or change it.",
+            "You left the trunk to me: the back is bent 65 degrees forward and the knees 123 from frame 33 to 80.",
+            "They sit on the stool, 0.35 m high, and sink 2.3 cm into it.",
+            "The last pose is 2.5 cm away from the first (left hip), hips 2.3 cm, although both are written alike.",
+            "The last pose is another than the first: the right hand is 40 cm away from where it began.",
+            "The left hand holds and touches nothing.",
+            "Of your taskChecks 7 of 8 held. Missed: supports cup on table.",
+            "Of your taskChecks 2 of 2 held: solids shelf, places box at frame 211.",
+            "Nothing else was found that would make it look better.",
+            "Optional review of the first warning may help spot a visible issue.",
+            "The poses pass. For an optional variation, repeat with between.",
+            "Keep between in the request whenever you change a pose during optional edits.",
+            "After a pass, edits in result.keys.interaction are optional.",
+            "Optional after passing, repeat with between.",
+            "Optional manual alternative to between.",
+            "They moved 1.9 m straight ahead.",
+            "They moved 1.9 m straight back.",
+            "They moved 1.4 m 45 degrees to the right of their starting direction.",
+            "They began facing 35 degrees to the right of scene forward.",
+            "Footfalls (2) were right, left.",
+            "Footfalls (14) were 7 left and 7 right, left first.",
+            "The right hand touched the drawer for 1.63 s, frames 10 to 58.",
+            "The left hand tracked the cup for 1 s, frames 10 to 39.",
+            "The book ends on the left thigh, 6 cm from the right thigh at (0.00, 0.62, 0.15) m.",
+            "The book ends on both thighs at (0.00, 0.62, 0.15) m.",
+            "The book ends on desk at (0.00, 0.62, 0.15) m.",
+            "The book ends at (0.00, 0.62, 0.15) m.",
+            "The cup ends on table at (0.00, 0.62, 0.15) m, tilted 12 degrees.",
+            "The back is bent 35 degrees forward from frame 20 to 31.",
+            "The last pose is the first again.",
+            "Not needed if the lines fit: The torso stays stiff for 0.9 s.",
+        )
+        for name in ("motion_inputs", "motion_summary"):
+            for line, template in written(name):
+                self.assertTrue(any(fits(template, example) for example in examples), (name, line, template))
+        self.assertIn(motion_inputs.receipt({}, ["objects", "obstacles"])["readAs"][0], examples)
+        for rests, gaps in (([], [0., .06]), ([], [0., .001]), (["desk"], []), ([], [])):
+            self.assertIn(summary.ending("book", [0, .62, .15], rests, gaps), examples)
+
     def test_every_sentence_of_the_source_has_an_example(self):
         needed, missing, seen = set(), [], 0
         for name in SAID_IN:
@@ -464,7 +532,7 @@ class Sentences(unittest.TestCase):
                     needed.add(piece)
                     continue
                 seen += 1
-                if not any(fits(text, sample) for sample, _ in SAMPLES):
+                if not any(fits(text, sample) for sample, _ in SAMPLES) and not any(fits(text, sample) for sample in REFUSALS):
                     missing.append(f"{name}:{line} {text!r}")
         self.assertEqual(missing, [])
         self.assertGreater(seen, 180)

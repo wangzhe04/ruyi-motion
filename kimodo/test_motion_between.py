@@ -313,9 +313,9 @@ class Between(unittest.TestCase):
             self.assertFalse([name for name in os.environ if name.upper().endswith("_PROXY")])
 
     def test_too_little_memory_is_called_that(self):
-        with mock.patch.object(between, "_left", lambda: 6.):
+        with mock.patch.object(between, "_left", lambda: 2.):
             _, report, _, _ = self.take(dict(REACH, between=SAID), mock.Mock(side_effect=ValueError("Can't find 'adapter_config.json'")))
-        self.assertIn("6 GB of memory left", report["keys"]["between"]["why"])
+        self.assertIn("2 GiB of memory left", report["keys"]["between"]["why"])
         self.assertIn("Close other programs", report["keys"]["between"]["why"])
 
     def test_a_goal_that_was_reached_stays_reached(self):
@@ -466,7 +466,7 @@ class Request(unittest.TestCase):
         self.assertEqual(motion_fit._whole(dict(REACH, between=SAID)), REACH)
         with mock.patch.object(plugin, "ready_models", return_value=["Kimodo-SOMA-RP-v1.2"]):
             poses = [dict(frame=f, name=str(f), support=["left-foot@ground", "right-foot@ground"]) for f in range(0, 121, 20)]
-            for more, said in ((dict(between=SAID), True), (dict(base=dict(source="jobs/x/motion.npz")), False)):
+            for more, said in ((dict(between=SAID), True), (dict(base=dict(source="inbox/x.npz")), False)):
                 steps = " ".join(plugin.call("motion_plan", dict(poses=poses, **more))["method"]["steps"])
                 self.assertEqual("with between" in steps, said, steps)
 
@@ -501,13 +501,14 @@ class Request(unittest.TestCase):
                     request.offer(status, jobs, lambda: model)
                     self.assertEqual("next" in status["result"]["keys"], said)
                     if said:
+                        self.assertIn("optional", status["result"]["keys"]["next"].lower())
                         self.assertEqual(list(status["result"]["keys"])[:3], ["schema", "passed", "next"])
                         self.assertIn('between {"text"', status["result"]["keys"]["next"])
 
     def test_a_reminder_is_named_before_an_agent_stops(self):
         from motion_said import said
         self.assertEqual(said(HOVERS)["code"], "hand_in_air")
-        for keys, begins in ((dict(warnings=[HOVERS]), "Read the first of warnings before you stop"), (dict(warnings=["Look at the whole."]), "The poses pass")):
+        for keys, begins in ((dict(warnings=[HOVERS]), "Optional review of the first warning"), (dict(warnings=["Look at the whole."]), "The poses pass")):
             self.assertTrue(self.next_of({}, keys).startswith(begins))
         self.assertIn("The poses pass", self.next_of({}, dict(warnings=[HOVERS])), "What else is left is told as well.")
 
@@ -515,7 +516,7 @@ class Request(unittest.TestCase):
         """Twice an agent changed a pose afterwards, left between out, and delivered the stiff take."""
         keep = "Keep between in the request whenever you change a pose"
         for keys, begins in ((dict(between=dict(kept=True)), "Keep between"), (dict(between=dict(kept=False, why="x"), passed=False), "Keep between"),
-                             (dict(between=dict(kept=True), warnings=[HOVERS]), "Read the first of warnings")):
+                             (dict(between=dict(kept=True), warnings=[HOVERS]), "Optional review of the first warning")):
             with self.subTest(keys=keys):
                 told = self.next_of(dict(between=SAID), keys)
                 self.assertTrue(told.startswith(begins), told)

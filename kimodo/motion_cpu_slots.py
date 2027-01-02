@@ -61,7 +61,7 @@ def _capacity(requested, cores, available):
 
 def _eligible(request):
     operation, args = request.get("name"), request.get("args")
-    if not isinstance(args, dict) or args.get("blender") or args.get("unreal"):
+    if not isinstance(args, dict) or args.get("blender") or args.get("unreal") or "versions" in args:
         return False
     if any(k in args for k in ("output", "destination", "project")):
         return False

@@ -39,16 +39,22 @@ _YAW = dict(type="number", minimum=-720, maximum=720)
 # One pose list serves both tools. The planner reads the body, the rest passes through.
 _REQUEST = ("base", "objects", "obstacles", "contacts", "ballistic", "offsets", "layers", "groundMetres", "blender", "unreal", "glb",
             "rootMotion", "characterScale", "flow", "style", "tempo", "speech", "chains", "face", "draft", "continues", "surface",
-            "surfaceChecks", "surfaceFit", "graspFit", "taskChecks", "between")
+            "surfaceChecks", "surfaceFit", "graspFit", "taskChecks", "between", "versions")
 _MUSIC = re.compile(r"danc|music|beat|rhythm|\bbpm\b|choreo|舞|音乐|节拍|踩拍|卡点", re.I)
 _VOICE = re.compile(r"speech|speak|\btalk|present(s|er|ing)?\b|lecture|narrat|says? |演讲|说话|讲解|主持|台词|口播", re.I)
 _AUTHORED = ("pose", "spine", "head", "shoulders", "leftHand", "rightHand", "leftFoot", "rightFoot")
-_PASSED = "hit", "way"                         # Of any shape: motion_keyframe checks them.
+# Only the outer shapes here. A plan can leave export undecided.
+_SHAPES = {key: dict(type="array", items=dict(type="object")) for key in
+           ("objects", "obstacles", "contacts", "ballistic", "offsets", "chains", "surfaceChecks")}
+_SHAPES.update({key: dict(type=kind) for kind, keys in (
+    ("number", ("groundMetres", "characterScale")), ("boolean", ("draft", "surface")),
+    (["boolean", "null"], ("blender", "unreal", "glb")), ("string", ("rootMotion", "surfaceFit", "graspFit")),
+    (["boolean", "object"], ("face",))) for key in keys})
 SCHEMA = dict(
     sequence=motion_sequence.SCHEMA,
     action=dict(type="string", minLength=1, maxLength=600, description="The action in one sentence. For timing, give an exact recipe or example id, title or alias. See motion_guide for the index."),
     frames=dict(type="integer", minimum=2, maximum=motion_timeline.MAX_FRAMES, description="Total length at 30 fps."),
-    **{k: dict(description="Belongs to motion_keyframe and is not checked here, so one request serves both.") for k in _REQUEST},
+    **{k: _SHAPES.get(k, dict(type="object")) for k in _REQUEST},
     kits=dict(type="array", items=dict(type="object"), description='Presets, e.g. [{"preset":"chair"}].'),
     types=dict(type="array", minItems=1, maxItems=4, uniqueItems=True, items=dict(type="string", enum=list(TYPES)),
                description="Every kind this action has. Their acceptance checks are merged."),
@@ -70,14 +76,14 @@ SCHEMA = dict(
                    **{k: dict(type="object", description="As in motion_keyframe.") for k in _AUTHORED if not k.endswith(("Hand", "Foot"))},
                    **{k: dict(anyOf=[_POINT, dict(type="object")], description="World xyz or object as in motion_keyframe.")
                       for k in _AUTHORED if k.endswith(("Hand", "Foot"))},
-                   **{k: dict(description="As in motion_keyframe. Returned unchanged.") for k in _PASSED},
+                   hit=dict(type=["string", "object"]), way=dict(type="string"),
                    ease=dict(type="string", maxLength=20),
                    yawDegrees=_YAW,
                    move=dict(type="string", enum=list(MOVES),
                              description="How the body gets from this pose to the next, when it travels by steps, in the air, "
                                          "or carried by something (ride)."),
                    steps=dict(type="integer", minimum=1, maximum=24, description="As in motion_keyframe: this many footfalls. Returned unchanged."),
-                   role=dict(type="string", enum=list(ROLES)), purpose=dict(_TEXT, maxLength=400)))))
+                   role=dict(type="string", description="Optional. "+", ".join(ROLES)+"."), purpose=dict(_TEXT, maxLength=400)))))
 GUIDE_SCHEMA = dict(contract=dict(type="string", minLength=1, maxLength=64, description="Name of a tool of this engine: every field with its range, default and rules. Large ones answer with an overview."),
                     fields=dict(type="array", minItems=1, maxItems=24, items=dict(type="string", minLength=1, maxLength=200),
                                 description="With contract: only these, with dots for what is inside, e.g. [\"poses.leftHand\", \"objects.drive\"]."),
@@ -121,12 +127,18 @@ def _sets(pose):
 def validate(args):
     poses, frames = args["poses"], args.get("frames")
     at = [p["frame"] for p in poses]
+    faults = []
     if at != sorted(set(at)):
-        raise ValueError("poses must be in time order with different frames")
-    if frames is not None and at[-1] >= frames:
-        raise ValueError(f"poses[{len(poses)-1}].frame must be below frames ({frames})")
-    for pose in poses:
-        _sets(pose)
+        faults.append("poses must be in time order with different frames")
+    for i, pose in enumerate(poses):
+        if frames is not None and pose["frame"] >= frames:
+            faults.append(f"poses[{i}].frame must be below frames ({frames})")
+        try:
+            _sets(pose)
+        except ValueError as exc:
+            faults.append(str(exc))
+    if faults:
+        raise ValueError("\n".join(faults))
 
 
 def _plain(pose):
@@ -142,7 +154,7 @@ def _plain(pose):
 
 def _authored(pose):
     """The same pose as motion_keyframe takes it."""
-    row = {k: pose[k] for k in ("frame", "name", "support", *_AUTHORED, *_PASSED, "ease", "accent", "move", "steps", "role", "purpose") if k in pose}
+    row = {k: pose[k] for k in ("frame", "name", "support", *_AUTHORED, "hit", "way", "ease", "accent", "move", "steps", "role", "purpose") if k in pose}
     if "pelvis" in pose:
         body = pose["pelvis"] if isinstance(pose["pelvis"], dict) else {"position": pose["pelvis"]}
         row["pelvis"] = dict(body, **({"yawDegrees": pose["yawDegrees"]} if "yawDegrees" in pose else {}))
@@ -604,14 +616,14 @@ def _tools(args, poses, gaps, models=True):
         why = "The places of a kit are exact, and a text model would take the hands and feet off them." if "kits" in args else (
               ("Exact places matter: " + ", ".join(objects) + ". " if objects else "") + "No text model is installed here, so key poses make the whole motion.")
         return dict(use="keys", objects=objects, why=why,
-                    steps=["motion_keyframe with these poses", "read result.keys.interaction and change what worst names", "kimodo_review with views or problems"]
+                    steps=["motion_keyframe with these poses", "after a pass, edits in result.keys.interaction are optional", "kimodo_review with views or problems"]
                     + (["motion_fit takes the finished performance to other kits"] if "kits" in args else []))
     if objects:
         return dict(use="hybrid", objects=objects, why="Exact places matter: " + ", ".join(objects) + ".", **_pinned(args, poses),
                     steps=["motion_keyframe with these poses: first with draft true for a look, then the take, until it passes",
                            DRAWN,
                            "kimodo_review with views or problems of that last take",
-                           f"by hand instead of between: kimodo_generate with result.keys.fewerPins and one short sentence per part. {motion_pins.SAY} "
+                           f"optional manual alternative to between: kimodo_generate with result.keys.fewerPins and one short sentence per part. {motion_pins.SAY} "
                            "Then motion_keyframe again with the chosen clip as base: key hands, feet and the trunk where they left their places"])
     if len(poses) <= 2 and not gaps or steps and len(poses) <= 3:
         return dict(use="text", objects=[], why="An ordinary whole-body action. Text generation does this well.",
@@ -620,7 +632,7 @@ def _tools(args, poses, gaps, models=True):
                 steps=["motion_keyframe with these poses: first with draft true for a look, then the take, until it passes", DRAWN, "kimodo_review with views or problems of that last take"])
 
 
-DRAWN = ("the same motion_keyframe request once more with between {\"text\":\"what the person does, in English\"}: a model draws the way between the poses, "
+DRAWN = ("optional after passing, repeat with between {\"text\":\"what the person does, in English\"}: a model draws the way between the poses, "
          "which alone looks stiff, and hands, feet and things keep their places")
 
 
@@ -823,8 +835,7 @@ def plan(args, models=True):
                 at = f" (frame {pose['frame']})" if "frame" in pose else ""
                 missing.append(f"poses[{i}].{key}{at}")
     if missing:
-        more = f" and {len(missing)-8} more" if len(missing) > 8 else ""
-        raise ValueError(", ".join(missing[:8])+more+" missing. Each manual pose needs frame and support. "
+        raise ValueError(", ".join(missing)+" missing. Each manual pose needs frame and support. "
                          'List only what carries weight, e.g. ["left-foot@ground","right-foot@ground"] standing, '
                          'include "pelvis@seat" when seated, [] only in flight.')
     args = dict(args, poses=given)
@@ -832,10 +843,13 @@ def plan(args, models=True):
     args = dict(args, poses=poses)
     validate(args)
     scale, ground = args.get("characterScale", 1.), args.get("groundMetres", 0.)
+    faults = []
     if type(scale) not in (int, float) or not .4 <= scale <= 2.5:
-        raise ValueError("Use a characterScale between 0.4 and 2.5.")
+        faults.append("Use a characterScale between 0.4 and 2.5.")
     if type(ground) not in (int, float) or not -1000 <= ground <= 1000:
-        raise ValueError("Use a groundMetres between -1000 and 1000.")
+        faults.append("Use a groundMetres between -1000 and 1000.")
+    if faults:
+        raise ValueError("\n".join(faults))
     gaps = [row for i, (a, b) in enumerate(zip(poses, poses[1:])) for row in _pair(
         a, b, i+2 < len(poses) and _onward(b, poses[i+2]), any(
             f["startFrame"] < b["frame"] and a["frame"] < f["endFrame"] for f in _flights(args)), "base" in args, lambda part, i=i: _lead(poses, i+1, part))]

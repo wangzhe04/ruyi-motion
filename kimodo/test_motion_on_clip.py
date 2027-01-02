@@ -512,6 +512,16 @@ class AlongTests(ClipTests):
                 if "ballistic" not in option:
                     np.testing.assert_allclose(found[1], base[1], rtol=0, atol=1e-7)
 
+    def test_a_preset_stand_keeps_the_feet_on_the_floor(self):
+        """It is as high as a stand of today. With the knees of before the soles came off by 3 mm there."""
+        source, before = self.put("stand", solved("stand61", frames=61, poses=[dict(frame=0)]))
+        keys, data, _ = self.run_job(source, [dict(frame=30, pose=dict(preset="stand"))])
+        self.assertTrue(keys["passed"], keys["warnings"])
+        after = pose_tracks(data["local_rot_mats"].astype(float), data["root_positions"].astype(float), SK, 30)
+        for side in ("left", "right"):
+            one, other = (solver.points(row, SK, side+"-foot")[:, 1] for row in (before, after))
+            self.assertLess(np.abs(other-one).max(), .001)
+
     def test_the_body_stays_when_the_hand_would_still_not_get_there(self):
         source, clip = self.put("stand", solved("stand61", frames=61, poses=[dict(frame=0)]))
         far = [dict(frame=24, leftHand=dict(position=[.219194, .761890, .445808])), dict(frame=30, leftHand=dict(position=[.219194, .761890, -.434192]))]

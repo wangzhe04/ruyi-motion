@@ -992,7 +992,11 @@ class Delivery(unittest.TestCase):
         self.assertNotIn("$ref", json.dumps(found))
         for schema in found:
             jsonschema.Draft202012Validator.check_schema(schema)
-            self.assertEqual((schema["type"], schema["required"]), ("object", ["types"]))
+            self.assertEqual(schema["type"], "object")
+            validator = jsonschema.Draft202012Validator(schema)
+            self.assertFalse(validator.is_valid({}))
+            self.assertTrue(validator.is_valid(dict(keyFrame=10)))
+            self.assertTrue(validator.is_valid(dict(types=["functional"])))
 
     def test_compose_reports_real_seams_and_loops(self):
         spec = dict(types=["transition", "burst"], approved=self.clips["punch"])

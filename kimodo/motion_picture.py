@@ -949,7 +949,8 @@ def pictures(job, path, args, film=None, *, publish_to=None):
     if data.get("local_rot_mats") is None or data["local_rot_mats"].shape[1] == 34:
         raise ValueError("views and problems show the skin of a human skeleton with its rotations. This file has none: leave them out for a film of the 15 point body")
     count = len(data["local_rot_mats"])
-    check_frames(args, count)
+    notes = []
+    check_frames(args, count, notes)
     stage = of_source(args["source"], data)
     frames = args.get("frames") or usual_frames(stage, args, count)
     moments = None
@@ -1022,6 +1023,8 @@ def pictures(job, path, args, film=None, *, publish_to=None):
             else:
                 film["files"] = ["animation.blend", "review.mp4", "sheet.png", "motion.json", *names, "report.json"]
         film["sheets"] = sheets
+        if notes:
+            film.setdefault("readAs", []).extend(notes)
         if moments is not None:
             film["keyMoments"] = moments
         if fast:
@@ -1107,7 +1110,8 @@ def film(folder, stage, options, count, *, fast=None, cancelled=None):
     from plugin import check_sheet_frames, review_times
     fps, rate = options["fps"], options["sourceFps"]
     times = review_times(options, count)
-    picked = check_sheet_frames(options, count, times=times)
+    notes = []
+    picked = check_sheet_frames(options, count, times=times, notes=notes)
     times = np.asarray(times, float)
     if len(times) < 2:
         raise ValueError("Review starts past the end of the source")
@@ -1165,7 +1169,7 @@ def film(folder, stage, options, count, *, fast=None, cancelled=None):
     image = sheet(shown, [cell for cell, _ in halves], small, columns, wide, title=title, rate=rate, names=False)
     if not cv2.imwrite(str(Path(folder) / "sheet.png"), image):
         raise OSError("Could not write the frame sheet.")
-    return dict(frames=[numbers[k] for k in picked], width=image.shape[1], height=image.shape[0])
+    return dict(frames=[numbers[k] for k in picked], width=image.shape[1], height=image.shape[0], **({"readAs": notes} if notes else {}))
 
 
 def _check_mp4(path, count, fps):
@@ -1219,7 +1223,7 @@ def quick_film(job, path, args):
         _check_mp4(scratch/"review.mp4", len(times), fps)
         for name in ("review.mp4", "sheet.png"):
             (scratch / name).replace(staging / name)
-        report = dict(source="kimodo", frameCount=len(times), fps=fps, start=times[0]/rate,
+        report = dict(**({"readAs": sheet_info.pop("readAs")} if "readAs" in sheet_info else {}), source="kimodo", frameCount=len(times), fps=fps, start=times[0]/rate,
                       sourceSha256=digest, sourceStart=first, sourceEnd=stop, sourceFps=rate, frameAligned=aligned,
                       sheet=dict(file="sheet.png", **sheet_info), files=["review.mp4", "sheet.png", "report.json"],
                       quick=dict(filmRenderer=info["renderer"], **info))

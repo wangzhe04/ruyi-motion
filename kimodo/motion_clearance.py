@@ -2,6 +2,8 @@
 
 A quick look with round limbs finds the moments that matter. Only there the skin itself is asked, which costs more.
 """
+import copy
+
 import numpy as np
 
 import motion_rules as rules
@@ -358,7 +360,7 @@ def allowance(n, solid, part, rests, fists, touches, scale, told=True):
     return allowed
 
 
-def measure(tracks, sk, obstacles, lines, runs, poses=(), objects=None, *, homes=None, fists=(), touches=None, scale=1., ground=None, window=None):
+def measure(tracks, sk, obstacles, lines, runs, poses=(), objects=None, *, homes=None, fists=(), touches=None, scale=1., ground=None, window=None, report_soft=False):
     """Deepest overlap per body part and solid, in the units of the tracks, deepest first. poses None: nobody knows what carries the body."""
     told, poses = poses is not None, poses or ()
     limbs, placed = Limbs(tracks, sk, lines, scale), Placed(obstacles, objects, homes)
@@ -368,6 +370,7 @@ def measure(tracks, sk, obstacles, lines, runs, poses=(), objects=None, *, homes
         for text in a.get("support", ()):
             part, _, place = text.partition("@")
             rests.setdefault(place, []).append((part, a["frame"]-MARGIN, b["frame"]+MARGIN if b else n))
+    sinks = {}
     hips = limbs.xyz[:, [limbs.names.index("Hips")]]
     for solid in placed:
         if solid.ghost:
@@ -389,6 +392,15 @@ def measure(tracks, sk, obstacles, lines, runs, poses=(), objects=None, *, homes
                 for i, (deep, beyond, place, way, name) in Hand(limbs, part.split("-")[0]).stuck(solid, placed, moments).items():
                     if np.isfinite(allowed[frame[i]]) and (beyond or deep > max(allowed[frame[i]], depth[i])):
                         depth[i], spot[i], owner[i], back[i], out[i] = max(deep, depth[i]), place, name, way, beyond
+            if report_soft and solid.soft:
+                # Flesh gives way on a hard seat as well. Only what goes deeper comes from soft.
+                hard = copy.copy(solid)
+                hard.soft = 0.
+                bare = allowance(n, hard, part, rests, fists, touches, scale, told)
+                free = np.isfinite(allowed[frame]) & ~out & (depth > bare[frame])
+                deepest = float(depth[free].max(initial=0.))
+                if deepest > max(.02, sinks.get(solid.name, 0.)):
+                    sinks[solid.name] = deepest
             over, worst = (depth > allowed[frame]) | out, np.zeros(n)
             np.maximum.at(worst, frame[over], depth[over])
             for a, b in runs(worst > 0):
@@ -416,7 +428,8 @@ def measure(tracks, sk, obstacles, lines, runs, poses=(), objects=None, *, homes
                 if (part in _SEATED and duration >= 10 and above[peak] and allowed[peak] == TOUCH and depth[k] < REST*max(1., scale)+.04
                         and move[1] > .9*np.linalg.norm(move)):
                     rows[-1]["seat"] = True
-    return sorted(rows, key=lambda r: -r["depthMetres"])
+    rows.sort(key=lambda r: -r["depthMetres"])
+    return (rows, sinks) if report_soft else rows
 
 
 def row(limbs, placed, solid, part, moment, depth, spot, owner, span, ground, core, back=None):
