@@ -1541,7 +1541,9 @@ class Solver:
     def bowed(self):
         """Degrees that the chest goes down with a look far below it, in every frame. None where no pose needs that, or all of them say how far it leans."""
         rows = self.args["poses"]
-        free = {i for i, row in enumerate(rows) if "lookAt" in row.get("head", {}) and "leanDegrees" not in row.get("spine", {}) and "source" not in row.get("pose", {})}
+        # Between two leans that somebody wrote the chest is on its way from the one to the other.
+        leans = [i for i, row in enumerate(rows) if "leanDegrees" in row.get("spine", {})]
+        free = {i for i, row in enumerate(rows) if "lookAt" in row.get("head", {}) and "source" not in row.get("pose", {}) and not (leans and leans[0] <= i <= leans[-1])}
         if motion_rules.rule() < 64 or self.based or not free:
             return None
         rotation, origin = self.chest
