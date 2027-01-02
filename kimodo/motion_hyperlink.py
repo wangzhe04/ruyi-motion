@@ -328,8 +328,9 @@ def refuse_drafts(name, args, home):
 
 
 def verify_inputs(args, expected, source):
-    if expected.keys() - set(sources(args)):
-        raise ValueError("expectedSources contains an undeclared source")
+    used = sources(args)
+    if strange := sorted(expected.keys()-set(used)):
+        raise ValueError(f"expectedSources contains an undeclared source: {', '.join(strange[:3])}. This request uses {', '.join(dict.fromkeys(used)) or 'no file'}. Pin that, or use the other file.")
     if "timeMap" in args:
         from motion_time_map import validate
         validate(args, expected)

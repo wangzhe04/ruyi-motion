@@ -273,13 +273,16 @@ class Replay(unittest.TestCase):
         from motion_time_map import segments
         done = {5, 21, 48}
         told = {1, 2, 3, 6, 9, 10, 19, 20, 22, 25, 27, 29, 30, 32, 35, 40, 41, 42, 43, 46, 47, 49,
-                50, 52, 55, 56, 58, 59, 61, 62, 63, 64, 65, 66, 67, 69, 74, 81, 85, 88, 89, 93}
+                50, 52, 55, 56, 58, 59, 61, 67, 69, 74, 81, 85, 88, 89, 93}
         replies = list(replay())
         self.assertEqual(len(replies), 95)
         for i, tool, outcome, answer in replies:
             with self.subTest(case=i, tool=tool):
                 self.assertEqual(outcome, "done" if i in done else "told" if i in told else "refused", answer)
                 self.assertNotIn("is valid under each of", answer)
+                if 62 <= i <= 66:
+                    # Pinned to another file than the one that is used. Which of the two was meant only the author knows.
+                    self.assertIn(f"inbox/source{i}.npz", answer)
                 if 13 <= i <= 16:
                     self.assertRegex(answer, r"Between frames \d+ and \d+ .*x .*at least \d+ frame")
                     segments(json.loads(answer.split(" Try ")[1])["timeMap"])
