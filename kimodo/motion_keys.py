@@ -1068,7 +1068,7 @@ def keyframe(job, args, progress, *, close=None):
     written = original["poses"]                                    # The ways fill in what nobody wrote, and the summary says which is which.
 
     def made(args, name="motion.npz"):
-        """The solved take of this request as a file, and its report. take.judge() adds how it reads to an animator, where nobody has yet."""
+        """The solved take of this request as a file, and what it reaches and misses. take.judge() goes on to the whole report, where nobody has yet."""
         stepped, notes, sourced = walked(args, base, frames)
         progress("solving bodies, hands and contacts")
         args, stepped, (r, p, contacts, detours, leans) = solved(args, stepped, base, frames, sourced, sk, progress)
@@ -1648,8 +1648,8 @@ def drafted(args, tracks, sk, ways=None):
 
 
 def assess(asked, args, notes, data, sk, base, sourced, detours, details=None, ways=None, *, selection=None, solved=None, readout=None, rest=None):
-    """The whole report, from the request and the delivered file alone. verify builds it again and compares. With a list `rest` it ends before the part that takes
-    longest and that no verdict waits for, how the take reads to an animator, and puts into the list what adds it."""
+    """The whole report, from the request and the delivered file alone. verify builds it again and compares. With a list `rest` it ends when it is
+    known what is reached and what is missed, and puts into the list what goes on. That may add faults, but it takes none away and changes no row of those."""
     import motion_keys_solve as solver
     from motion_edit import placement
     tracks = solver.replay(data, sk)
@@ -1659,43 +1659,43 @@ def assess(asked, args, notes, data, sk, base, sourced, detours, details=None, w
     # Between two poses a drawn take goes its own way. What was out of reach shows on the way that was solved.
     trace = solver.trace(args, base, len(data["root_positions"]), sourced, tracks if solved is None else solved, detours)
     keys = solver.report(args, data, sk, trace)
-    if "phraseReport" in args:
-        keys["phrasing"] = args["phraseReport"]
-    if "uprightReport" in args:
-        keys["upright"] = args["uprightReport"]
-    if "idleReport" in args:
-        motion_idle.judge(keys, asked, args, tracks)
-    if "bracedStepsReport" in args:
-        keys["bracedSteps"] = args["bracedStepsReport"]
-    if "panelReachReport" in args:
-        keys["panelReach"] = args["panelReachReport"]
-    if "passageFitReport" in args:
-        keys["passageFit"] = args["passageFitReport"]
-    if motion_rules.rule() >= 46 and "seatFitReport" in args:
-        keys["seatFit"] = args["seatFitReport"]
-    if motion_rules.rule() >= 54 and "lapFitReport" in args:
-        keys["lapFit"] = args["lapFitReport"]
-    if note := args.get("along"):
-        keys["along"] = note
-        if note["kept"]:
-            notes = notes+[f"The pelvis moved {row['pelvisMetres']:.3f} m in frames {row['startFrame']} to {row['endFrame']-1}. "
-                           f"The {row['joint'].replace('-', ' ')} miss fell from {row['beforeMetres']:.3f} to {row['afterMetres']:.3f} m."
-                           for row in (note, *note.get("others", ()))]
-        else:
-            notes = notes+[f"The pelvis stayed on its track because {note['blockedBy']}. Try a step or another clip."]
-    if motion_rules.rule() >= 64:
-        load_clearance(keys, asked, tracks, sk)
-    read_back(keys, asked, args, notes, tracks, sk, base, selection=selection)
-    if motion_rules.rule() >= 13 and keys.get("clearance"):
-        import motion_hand_path
-        if guidance := motion_hand_path.diagnose(asked, keys):
-            keys["handPath"] = guidance
-    if 12 <= motion_rules.rule() < 64:
-        load_clearance(keys, asked, tracks, sk)
-    if spot := placement(data["root_positions"], args.get("characterScale", 1.)):
-        keys["placement"] = spot
 
-    def judge():
+    def go_on(notes=notes):
+        if "phraseReport" in args:
+            keys["phrasing"] = args["phraseReport"]
+        if "uprightReport" in args:
+            keys["upright"] = args["uprightReport"]
+        if "idleReport" in args:
+            motion_idle.judge(keys, asked, args, tracks)
+        if "bracedStepsReport" in args:
+            keys["bracedSteps"] = args["bracedStepsReport"]
+        if "panelReachReport" in args:
+            keys["panelReach"] = args["panelReachReport"]
+        if "passageFitReport" in args:
+            keys["passageFit"] = args["passageFitReport"]
+        if motion_rules.rule() >= 46 and "seatFitReport" in args:
+            keys["seatFit"] = args["seatFitReport"]
+        if motion_rules.rule() >= 54 and "lapFitReport" in args:
+            keys["lapFit"] = args["lapFitReport"]
+        if note := args.get("along"):
+            keys["along"] = note
+            if note["kept"]:
+                notes = notes+[f"The pelvis moved {row['pelvisMetres']:.3f} m in frames {row['startFrame']} to {row['endFrame']-1}. "
+                               f"The {row['joint'].replace('-', ' ')} miss fell from {row['beforeMetres']:.3f} to {row['afterMetres']:.3f} m."
+                               for row in (note, *note.get("others", ()))]
+            else:
+                notes = notes+[f"The pelvis stayed on its track because {note['blockedBy']}. Try a step or another clip."]
+        if motion_rules.rule() >= 64:
+            load_clearance(keys, asked, tracks, sk)
+        read_back(keys, asked, args, notes, tracks, sk, base, selection=selection)
+        if motion_rules.rule() >= 13 and keys.get("clearance"):
+            import motion_hand_path
+            if guidance := motion_hand_path.diagnose(asked, keys):
+                keys["handPath"] = guidance
+        if 12 <= motion_rules.rule() < 64:
+            load_clearance(keys, asked, tracks, sk)
+        if spot := placement(data["root_positions"], args.get("characterScale", 1.)):
+            keys["placement"] = spot
         keys["interaction"], keys["rules"] = interaction(asked, tracks, sk, base, keys, details, readout=readout), motion_rules.rule()
         if ways:
             keys["ways"] = ways
@@ -1703,9 +1703,9 @@ def assess(asked, args, notes, data, sk, base, sourced, detours, details=None, w
             # Here an arm swings over directly, because the straight way of its hand would whirl it around.
             keys["detours"] = trace["detours"]
     if rest is None:
-        judge()
+        go_on()
     else:
-        rest.append(judge)
+        rest.append(go_on)
     return keys
 
 

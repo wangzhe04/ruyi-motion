@@ -44,8 +44,8 @@ def wanted(args):
 
 
 def short(args, keys):
-    """Whether this take fails and a hand is out of reach in it."""
-    return wanted(args) and not keys["passed"] and any(row["joint"].endswith("hand") and row["maxShortfallMetres"] > TARGET for row in keys["reach"])
+    """Whether a hand is out of reach in this take. Then it fails, whatever else is measured."""
+    return wanted(args) and any(row["joint"].endswith("hand") and row["maxShortfallMetres"] > TARGET for row in keys["reach"])
 
 
 def allowed(away, high):
@@ -306,10 +306,8 @@ def sunk(before, after, args, sk):
 
 def helped(before, after):
     """Whether the take with the other trunk is the better one: fewer places are missed, and no error comes for it. Or a request would change for a matter of taste.
-    To judge a take is as long as to solve it, so the first one is only judged where the second has an error."""
-    if missed(after.keys) >= missed(before.keys) or after.keys["passed"] < before.keys["passed"]:
-        return False
-    return not (now := errors(after)) or now <= errors(before)
+    The first one fails, for a hand is short in it. To measure and judge a take is as long as to solve it, so this is only done as far as the answer needs it."""
+    return missed(after.keys) < missed(before.keys) and (not (now := errors(after)) or now <= errors(before))
 
 
 def note(rows, hands):
