@@ -3488,7 +3488,7 @@ class Solver:
         """
         if not self.args.get("surface", True):
             return np.zeros(self.n)
-        frames, states, _ = self.patient(keys).rows(self.args, self.n, free if self.based else None)
+        frames, states, _ = self.patient(keys, self.args.get("_idlePace", {}).get(side, 0)).rows(self.args, self.n, free if self.based else None)
         i, w, _, _ = locate(frames, self.delay.get(side+"-arm", self.punctual(side+"-hand")))
         mine = np.array([0. if s.fixed or s.swings or s.free and not loose else 1. for s in states])
         return ease(3.*(mine[i]+(mine[np.minimum(i+1, len(frames)-1)]-mine[i])*w))
@@ -3582,7 +3582,7 @@ class Solver:
         return limb.end+apply(limb.mid @ self.r[:, SIDES[side]["arm"][3]], SIDES[side]["palm"])
 
     def hand_track(self, side, keys, free, lives=True):
-        frames, states, modes = self.patient(keys).rows(self.args, self.n, free if self.based else None)
+        frames, states, modes = self.patient(keys, self.args.get("_idlePace", {}).get(side, 0)).rows(self.args, self.n, free if self.based else None)
         times = self.delay.get(side+"-arm", self.punctual(side+"-hand"))
         points = np.array([s.point for s in states])
         struck = self.throws(side, frames, points, self.struck(side+"-hand", frames))
@@ -3650,15 +3650,15 @@ class Solver:
         self.wound = np.where(open_, near, self.wound)
         return np.where(open_[:, None], palms[near]*size[:, None], palms)
 
-    def patient(self, keys):
-        """A hanging hand waits and then reaches in under a second. It also comes back at that pace."""
+    def patient(self, keys, least=0):
+        """A hanging hand waits and then reaches in under a second. It also comes back at that pace. least: frames that its way takes anyhow."""
         result, order = Keys(keys), sorted(keys)
         for a, b in zip(order, order[1:]):
             (first, mode), (last, _) = keys[a], keys[b]
             if first.free == last.free or mode != "smooth":
                 continue
             at = b if first.free else a
-            pace = reach_frames(first.point[at], last.point[at])
+            pace = max(least, reach_frames(first.point[at], last.point[at]))
             if b-a > pace+3:
                 result[b-pace if first.free else a+pace] = (first if first.free else last), "smooth"
         return result

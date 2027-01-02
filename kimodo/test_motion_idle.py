@@ -336,6 +336,19 @@ class IdleTests(test_motion_keys.KeyTests):
         bend = np.degrees(np.arccos(np.clip((one*two).sum(1), -1, 1)))
         self.assertLess(np.abs(np.diff(bend))[17:30].max(), 16.)
 
+    def test_the_way_behind_the_shoulder_begins_with_the_arm(self):
+        """Before a cupboard the idle hand goes behind the shoulder. 41 percent of that way was there at once when the arm set off, 7 to 12 cm in one frame."""
+        free = dict(leftHand=dict(relax=True), rightHand=dict(relax=True))
+        down = dict(pelvis=dict(position=[-.02, .8, .02], pitchDegrees=45), spine=dict(leanDegrees=30), leftHand=dict(position=[.24, .61, .26], fingers="relaxed"),
+                    rightHand=dict(position=[-.2, .35, .28], fingers="grip"))
+        report, _, tracks = self.author(layers=dict(alive=.6), obstacles=[dict(name="cupboard", boxMin=[-.47, 0, .4], boxMax=[.6, .45, .8])], poses=[
+            dict(frame=0, **free), dict(frame=28, pelvis=dict(position=[-.02, .9, .01], pitchDegrees=25), spine=dict(leanDegrees=16), **free), dict(frame=60, **down), dict(frame=90, **down),
+            dict(frame=135, pelvis=dict(position=[0, 1.008, 0], pitchDegrees=0), spine=dict(leanDegrees=0), **free)])
+        self.assertIn("left hand at frames 60, 90", report["keys"]["idle"])
+        _, shoulder, _, wrist = solver.SIDES["left"]["arm"]
+        way = tracks["posed_joints"][:, wrist]-tracks["posed_joints"][:, shoulder]
+        self.assertLess(30*np.linalg.norm(np.diff(way, axis=0), axis=1).max(), 1.5)
+
     def test_a_reach_that_is_moved_all_the_same_does_not_pass(self):
         """The targets of the solver are where the hand was moved to. The check goes by what was written."""
         args = dict(poses=[dict(frame=0, way="auto", rightHand=dict(relax=True)), dict(frame=40, rightHand=dict(position=[-.22, .62, .5])), dict(frame=80, rightHand=dict(relax=True))], frames=81)

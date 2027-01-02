@@ -1465,7 +1465,7 @@ def solved(args, stepped, base, frames, sourced, sk, progress):
         # Otherwise moving the idle arm can move a contact on the other side.
         import motion_keys_solve as solver
         written = dict(stepped, poses=stepped["_idlePoses"])
-        for field in ("_idlePoses", "_idlePaths", "_idleFrom", "idleReport"):
+        for field in ("_idlePoses", "_idlePaths", "_idleFrom", "_idlePace", "idleReport"):
             del written[field]
         args, written, _ = _solved(args, written, base, frames, sourced, sk, progress)
         if "eased" in written:

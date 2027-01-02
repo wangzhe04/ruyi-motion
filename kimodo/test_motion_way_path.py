@@ -46,9 +46,9 @@ def automatic(side="right"):
 
 
 def unmarked(chosen):
-    """Without the note for which hands the body was planned. Older rules do not write it."""
+    """Without the note for which hands the body was planned, and what to write for a straighter back. Older rules have neither."""
     filled, rows = chosen
-    return {k: v for k, v in filled.items() if k != "_planned"}, rows
+    return {k: v for k, v in filled.items() if k != "_planned"}, [{k: v for k, v in row.items() if k != "straighter"} for row in rows]
 
 
 class Geometry(unittest.TestCase):

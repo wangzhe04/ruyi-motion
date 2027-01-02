@@ -313,6 +313,8 @@ def hanging(args, frames, *, behind=False):
     if not notes:
         return args
     trial = dict(args, poses=rows, _idlePaths=paths, _idlePoses=args["poses"], _idleFrom=left,
+                 # The way behind the shoulder takes longer. The arm has to set off with it, or a part of the way is there all at once when it follows.
+                 _idlePace=dict.fromkeys(paths, solver.REACH_FRAMES[1]) if behind else {},
                  idleReport=f"Idle {' and '.join(notes)}. Use contacts to keep the point fixed.")
     if args.get("obstacles") and not any("source" in p.get("pose", {}) for p in rows):
         # The arm bends and the fingers extend past the palm. Test the blended
